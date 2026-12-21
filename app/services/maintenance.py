@@ -7,7 +7,11 @@ from app.core import config
 from app.services.catalog import CatalogStore
 from app.services.partitions import reset_partition_store
 
-KEEP_FILES = {".gitkeep", config.PARTITION_LOCK_FILENAME}
+KEEP_FILES = {
+    ".gitkeep",
+    config.PARTITION_LOCK_FILENAME,
+    config.INDEX_LOCK_FILENAME,
+}
 
 
 def _clean_data_directory(data_dir: Path) -> tuple[int, int]:

@@ -49,3 +49,7 @@ class PartitionStoreError(Exception):
 
 class VideoAlreadyPersistedError(PartitionStoreError):
     """El vídeo ya está persistido en las particiones."""
+
+
+class IndexingError(Exception):
+    """Error al construir, actualizar o consultar los índices FAISS."""

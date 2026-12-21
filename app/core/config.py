@@ -149,6 +149,17 @@ PARTITION_INDEX_FILENAME = "partitions.json"
 VIDEOS_INDEX_FILENAME = "videos.json"
 PARTITION_LOCK_FILENAME = ".partitions.lock"
 
+INDEX_SCHEMA_VERSION = 1
+INDEX_TYPE = "IndexBinaryFlat"
+FAISS_LIBRARY_VERSION = _package_version("faiss-cpu", "1.16.1")
+INDEX_MANIFEST_FILENAME = "index_manifest.json"
+PHASH_INDEX_FILENAME = "phash.index"
+BLOCKHASH_INDEX_FILENAME = "blockhash.index"
+PHASH_IDMAP_FILENAME = "phash.idmap.bin"
+BLOCKHASH_IDMAP_FILENAME = "blockhash.idmap.bin"
+INDEX_LOCK_FILENAME = ".indexes.lock"
+SEARCH_DEFAULT_K = 10
+
 
 def ensure_directories() -> None:
     for directory in data_dirs():

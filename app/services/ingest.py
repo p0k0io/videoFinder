@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import os
 import uuid
 from pathlib import Path
@@ -24,9 +25,11 @@ from app.services.fingerprints import (
     phash_fingerprint_path,
 )
 from app.services.frames import extract_frames, frames_directory
+from app.services.indexing import update_indexes_after_append
 from app.services.partitions import PartitionStore
 
 CHUNK_SIZE = 1024 * 1024
+logger = logging.getLogger(__name__)
 
 
 # def save_original_video(video_id: str, source_path: Path, extension: str) -> Path:
@@ -115,6 +118,17 @@ async def ingest_video(
         partition_info = await to_thread.run_sync(
             partition_store.add_video, video_id, fingerprint_samples
         )
+        try:
+            await to_thread.run_sync(
+                update_indexes_after_append,
+                partition_store,
+                partition_info,
+                fingerprint_samples,
+            )
+        except Exception as exc:
+            logger.warning(
+                "No se pudieron actualizar los índices FAISS: %s", exc
+            )
 
         base64_destination = await to_thread.run_sync(
             save_video_base64, video_id, temp_path

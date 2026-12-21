@@ -230,6 +230,15 @@ def test_post_videos_generates_fingerprints(
     assert (
         isolated_dirs["blockhash_partitions"] / "partition_000001.metadata"
     ).is_file()
+    assert (isolated_dirs["indexes"] / "phash.index").is_file()
+    assert (isolated_dirs["indexes"] / "blockhash.index").is_file()
+    index_manifest = json.loads(
+        (isolated_dirs["indexes"] / "index_manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert index_manifest["phash"]["entries"] == 3
+    assert index_manifest["blockhash"]["entries"] == 3
 
     samples = read_fingerprints("vid_000001")
     assert len(samples) == 3

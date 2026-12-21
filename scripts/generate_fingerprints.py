@@ -10,6 +10,7 @@ from app.core import config  # noqa: E402
 from app.services.errors import (  # noqa: E402
     FingerprintError,
     FingerprintsAlreadyExistError,
+    IndexingError,
     InvalidFingerprintProfileError,
     PartitionStoreError,
 )
@@ -18,6 +19,9 @@ from app.services.fingerprints import (  # noqa: E402
     fingerprint_manifest_path,
     generate_fingerprints,
     phash_fingerprint_path,
+)
+from app.services.indexing import (  # noqa: E402
+    update_indexes_after_append,
 )
 from app.services.partitions import get_partition_store  # noqa: E402
 
@@ -36,12 +40,15 @@ def main() -> int:
 
     try:
         samples = generate_fingerprints(args.video_id, args.profile)
-        partition_info = get_partition_store().add_video(
-            args.video_id, samples
+        partition_store = get_partition_store()
+        partition_info = partition_store.add_video(args.video_id, samples)
+        update_indexes_after_append(
+            partition_store, partition_info, samples
         )
     except (
         FingerprintsAlreadyExistError,
         FingerprintError,
+        IndexingError,
         InvalidFingerprintProfileError,
         PartitionStoreError,
         ValueError,
