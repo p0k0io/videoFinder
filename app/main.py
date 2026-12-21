@@ -1,0 +1,18 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.api.health import router as health_router
+from app.api.videos import router as videos_router
+from app.core.config import ensure_directories
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    ensure_directories()
+    yield
+
+
+app = FastAPI(title="videoFinder", lifespan=lifespan)
+app.include_router(health_router)
+app.include_router(videos_router)
