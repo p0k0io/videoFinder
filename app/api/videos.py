@@ -4,11 +4,20 @@ from app.models.video import ProcessResponse, VideoListResponse, VideoRecord
 from app.services.catalog import catalog_store
 from app.services.errors import (
     DuplicateVideoError,
+    FingerprintError,
+    FingerprintsAlreadyExistError,
+    FrameExtractionError,
+    FramesAlreadyExistError,
+    InvalidFingerprintProfileError,
+    InvalidSamplingProfileError,
     InvalidVideoError,
+    PartitionStoreError,
     UnsupportedMediaError,
+    VideoAlreadyPersistedError,
     VideoTooLargeError,
 )
 from app.services.ingest import ingest_video
+from app.services.partitions import get_partition_store
 from app.services.video_service import (
     encode_base64,
     list_processed_videos,
@@ -35,7 +44,49 @@ async def create_video(
     ),
 ):
     try:
-        return await ingest_video(file, external_id, catalog_store)
+        return await ingest_video(
+            file, external_id, catalog_store, get_partition_store()
+        )
+    except InvalidSamplingProfileError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except FramesAlreadyExistError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except FingerprintsAlreadyExistError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except InvalidFingerprintProfileError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except FingerprintError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
+        ) from exc
+    except VideoAlreadyPersistedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except PartitionStoreError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
+        ) from exc
+    except FrameExtractionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
+        ) from exc
     except VideoTooLargeError as exc:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,

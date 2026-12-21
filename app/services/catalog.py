@@ -41,6 +41,7 @@ class CatalogStore:
         self._lock = threading.RLock()
         self._by_id: dict[str, int] = {}
         self._by_sha: dict[bytes, int] = {}
+        self._reserved_numbers: set[int] = set()
         if self.catalog_path.exists():
             self._load_or_rebuild_index()
         else:
@@ -158,6 +159,15 @@ class CatalogStore:
         except (UnicodeDecodeError, json.JSONDecodeError):
             return None
 
+    def reset(self) -> None:
+        """Vacía el catálogo y su índice, tanto en disco como en memoria."""
+        with self._lock:
+            self._by_id.clear()
+            self._by_sha.clear()
+            self._reserved_numbers.clear()
+            self.catalog_path.unlink(missing_ok=True)
+            self.index_path.unlink(missing_ok=True)
+
     def find_by_sha256(self, sha256: str) -> dict[str, Any] | None:
         with self._lock:
             try:
@@ -177,14 +187,30 @@ class CatalogStore:
             return self._read_record_at(offset)
 
     def _next_number_locked(self) -> int:
-        highest = 0
+        highest = max(self._reserved_numbers, default=0)
         for video_id in self._by_id:
             match = _VIDEO_ID_PATTERN.match(video_id)
             if match:
                 highest = max(highest, int(match.group(1)))
         return highest + 1
 
-    def add_video(self, data: dict[str, Any]) -> dict[str, Any]:
+    def reserve_video_id(self) -> str:
+        with self._lock:
+            number = self._next_number_locked()
+            self._reserved_numbers.add(number)
+            return f"vid_{number:06d}"
+
+    def release_video_id(self, video_id: str) -> None:
+        with self._lock:
+            match = _VIDEO_ID_PATTERN.match(video_id)
+            if match:
+                self._reserved_numbers.discard(int(match.group(1)))
+
+    def add_video(
+        self,
+        data: dict[str, Any],
+        video_id: str | None = None,
+    ) -> dict[str, Any]:
         with self._lock:
             digest = bytes.fromhex(data["sha256"])
             existing_offset = self._by_sha.get(digest)
@@ -193,13 +219,34 @@ class CatalogStore:
                 existing_id = existing["video_id"] if existing else "desconocido"
                 raise DuplicateVideoError(existing_id, data["sha256"])
 
-            video_id = f"vid_{self._next_number_locked():06d}"
+            if video_id is None:
+                video_id = f"vid_{self._next_number_locked():06d}"
+            else:
+                match = _VIDEO_ID_PATTERN.match(video_id)
+                if not match:
+                    raise ValueError("video_id no válido para el catálogo")
+                self._reserved_numbers.discard(int(match.group(1)))
+                if video_id in self._by_id:
+                    raise ValueError("video_id ya existe en el catálogo")
             now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             record: dict[str, Any] = {
                 "video_id": video_id,
                 "external_id": data.get("external_id"),
                 "original_filename": data.get("original_filename"),
                 "file_path": data.get("file_path"),
+                "base64_path": data.get("base64_path"),
+                "phash_path": data.get("phash_path"),
+                "blockhash_path": data.get("blockhash_path"),
+                "fingerprint_manifest_path": data.get(
+                    "fingerprint_manifest_path"
+                ),
+                "fingerprint_profile": data.get("fingerprint_profile"),
+                "fingerprint_partition_id": data.get(
+                    "fingerprint_partition_id"
+                ),
+                "fingerprint_record_start": data.get(
+                    "fingerprint_record_start"
+                ),
                 "file_size": data["file_size"],
                 "sha256": data["sha256"],
                 "container": data["container"],

@@ -1,3 +1,4 @@
+import base64
 import json
 import subprocess
 from pathlib import Path
@@ -78,16 +79,19 @@ def media_files(tmp_path_factory):
 
 
 @pytest.fixture
-def catalog_env(tmp_path, monkeypatch):
-    catalog_path = tmp_path / "videos" / "catalog.jsonl"
-    index_path = tmp_path / "videos" / "catalog.offsets.bin"
+def catalog_env(isolated_storage, monkeypatch):
+    from app.services.partitions import PartitionStore
+
+    videos_dir = isolated_storage["videos"]
+    catalog_path = videos_dir / "catalog.jsonl"
+    index_path = videos_dir / "catalog.offsets.bin"
     store = CatalogStore(catalog_path, index_path)
-    temporary_dir = tmp_path / "temporary"
-    temporary_dir.mkdir(parents=True, exist_ok=True)
+    partitions = PartitionStore()
 
     monkeypatch.setattr(videos_api, "catalog_store", store)
-    monkeypatch.setattr(config, "TEMPORARY_DIR", temporary_dir)
-    monkeypatch.setattr(config, "MAX_FILE_SIZE_BYTES", 0)
+    monkeypatch.setattr(
+        videos_api, "get_partition_store", lambda: partitions
+    )
     return store, catalog_path, index_path
 
 
@@ -116,6 +120,17 @@ def test_create_video_success(client, catalog_env, media_files):
     assert payload["external_id"] == "ext-001"
     assert payload["original_filename"] == "valid.mp4"
     assert payload["file_path"] is None
+    assert payload["base64_path"] == "data/videos/base64/vid_000001.b64"
+    assert payload["phash_path"] == "data/fingerprints/phash/vid_000001.bin"
+    assert (
+        payload["blockhash_path"]
+        == "data/fingerprints/blockhash/vid_000001.bin"
+    )
+    assert payload["fingerprint_manifest_path"] == "data/manifests/vid_000001.json"
+    assert payload["fingerprint_profile"] == "phash64_blockhash256_v1"
+    assert payload["fingerprint_partition_id"] == 1
+    assert payload["fingerprint_record_start"] == 0
+    assert "base64" not in payload
     assert payload["file_size"] > 0
     assert len(payload["sha256"]) == 64
     assert payload["codec"] == "h264"
@@ -128,9 +143,17 @@ def test_create_video_success(client, catalog_env, media_files):
     assert payload["created_at"]
     assert payload["updated_at"]
 
+    base64_file = catalog_path.parent / "base64" / "vid_000001.b64"
+    assert base64_file.is_file()
+    encoded_text = base64_file.read_text(encoding="ascii")
+    assert "\n" not in encoded_text
+    assert base64.b64decode(encoded_text) == media_files["valid"].read_bytes()
+
     lines = catalog_path.read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 1
-    assert json.loads(lines[0])["video_id"] == "vid_000001"
+    stored_record = json.loads(lines[0])
+    assert stored_record["video_id"] == "vid_000001"
+    assert stored_record["base64_path"] == "data/videos/base64/vid_000001.b64"
     assert index_path.exists()
 
     reloaded = CatalogStore(catalog_path, index_path)
@@ -179,6 +202,8 @@ def test_duplicate_returns_409(client, catalog_env, media_files):
     assert "ya existe" in detail["message"].lower()
 
     assert len(catalog_path.read_text(encoding="utf-8").strip().splitlines()) == 1
+    base64_dir = catalog_path.parent / "base64"
+    assert len(list(base64_dir.glob("*.b64"))) == 1
 
 
 def test_empty_file_returns_400(client, catalog_env):
@@ -187,6 +212,7 @@ def test_empty_file_returns_400(client, catalog_env):
         files={"file": ("empty.mp4", b"", "video/mp4")},
     )
     assert response.status_code == 400
+    assert not list((catalog_env[1].parent / "base64").glob("*.b64"))
 
 
 def test_invalid_file_returns_400(client, catalog_env):
@@ -218,3 +244,4 @@ def test_size_limit_returns_413(client, catalog_env, media_files, monkeypatch):
     response = _upload(client, media_files["valid"])
     assert response.status_code == 413
     assert not catalog_path.exists()
+    assert not list((catalog_path.parent / "base64").glob("*.b64"))

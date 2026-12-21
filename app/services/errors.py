@@ -17,3 +17,35 @@ class DuplicateVideoError(Exception):
         super().__init__(f"El vídeo ya existe: {video_id}")
         self.video_id = video_id
         self.sha256 = sha256
+
+
+class FrameExtractionError(Exception):
+    """FFmpeg no pudo extraer los fotogramas."""
+
+
+class FramesAlreadyExistError(Exception):
+    """Ya existe una carpeta de fotogramas para el video_id indicado."""
+
+
+class InvalidSamplingProfileError(ValueError):
+    """El perfil de muestreo solicitado no existe."""
+
+
+class FingerprintError(Exception):
+    """No se pudieron generar o leer las huellas visuales."""
+
+
+class FingerprintsAlreadyExistError(Exception):
+    """Ya existen huellas para el video_id indicado."""
+
+
+class InvalidFingerprintProfileError(ValueError):
+    """El perfil de huellas solicitado no está soportado."""
+
+
+class PartitionStoreError(Exception):
+    """Error en el almacenamiento en particiones."""
+
+
+class VideoAlreadyPersistedError(PartitionStoreError):
+    """El vídeo ya está persistido en las particiones."""

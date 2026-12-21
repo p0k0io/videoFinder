@@ -8,13 +8,23 @@ from anyio import to_thread
 from fastapi import UploadFile
 
 from app.core import config
+from app.services.base64_store import relative_path_for_catalog, save_video_base64
 from app.services.catalog import CatalogStore
 from app.services.errors import (
     DuplicateVideoError,
+    FramesAlreadyExistError,
     InvalidVideoError,
     VideoTooLargeError,
 )
 from app.services.ffprobe import FFprobeError, probe_video
+from app.services.fingerprints import (
+    blockhash_fingerprint_path,
+    fingerprint_manifest_path,
+    generate_fingerprints,
+    phash_fingerprint_path,
+)
+from app.services.frames import extract_frames, frames_directory
+from app.services.partitions import PartitionStore
 
 CHUNK_SIZE = 1024 * 1024
 
@@ -61,8 +71,10 @@ async def _write_temp_and_hash(upload: UploadFile) -> tuple[Path, str, int]:
 
 async def ingest_video(
     upload: UploadFile,
-    external_id: str ,
+    external_id: str | None,
     catalog: CatalogStore,
+    partition_store: PartitionStore,
+    profile: str | None = None,
 ) -> dict[str, Any]:
     temp_path, sha256, file_size = await _write_temp_and_hash(upload)
 
@@ -83,12 +95,48 @@ async def ingest_video(
             Path(upload.filename).name if upload.filename else None
         )
 
-        # Si en el futuro se guarda el original, llamar aquí a:
-        # record_path = save_original_video(video_id, temp_path, extension)
+        video_id = catalog.reserve_video_id()
+        target_frames_dir = frames_directory(video_id)
+        if target_frames_dir.exists():
+            raise FramesAlreadyExistError(
+                f"Ya existen fotogramas para el vídeo {video_id}"
+            )
+
+        try:
+            await to_thread.run_sync(extract_frames, temp_path, video_id, profile)
+        except BaseException:
+            if not target_frames_dir.exists():
+                catalog.release_video_id(video_id)
+            raise
+
+        fingerprint_samples = await to_thread.run_sync(
+            generate_fingerprints, video_id
+        )
+        partition_info = await to_thread.run_sync(
+            partition_store.add_video, video_id, fingerprint_samples
+        )
+
+        base64_destination = await to_thread.run_sync(
+            save_video_base64, video_id, temp_path
+        )
+        base64_path = relative_path_for_catalog(base64_destination)
+        phash_file = phash_fingerprint_path(video_id)
+        blockhash_file = blockhash_fingerprint_path(video_id)
+        fingerprint_manifest_file = fingerprint_manifest_path(video_id)
+
         record_data: dict[str, Any] = {
             "external_id": cleaned_external_id,
             "original_filename": original_filename,
             "file_path": None,
+            "base64_path": base64_path,
+            "phash_path": relative_path_for_catalog(phash_file),
+            "blockhash_path": relative_path_for_catalog(blockhash_file),
+            "fingerprint_manifest_path": relative_path_for_catalog(
+                fingerprint_manifest_file
+            ),
+            "fingerprint_profile": config.FINGERPRINT_PROFILE,
+            "fingerprint_partition_id": partition_info["partition_id"],
+            "fingerprint_record_start": partition_info["start_index"],
             "file_size": file_size,
             "sha256": sha256,
             "container": metadata.container,
@@ -99,6 +147,6 @@ async def ingest_video(
             "original_fps": metadata.original_fps,
             "fps_mode": metadata.fps_mode,
         }
-        return await to_thread.run_sync(catalog.add_video, record_data)
+        return await to_thread.run_sync(catalog.add_video, record_data, video_id)
     finally:
         temp_path.unlink(missing_ok=True)

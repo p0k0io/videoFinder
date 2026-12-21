@@ -1,4 +1,5 @@
 import os
+from importlib.metadata import PackageNotFoundError, version as package_version
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -9,23 +10,43 @@ load_dotenv(BASE_DIR / ".env")
 DATA_DIR = BASE_DIR / "data"
 VIDEOS_DIR = DATA_DIR / "videos"
 FINGERPRINTS_DIR = DATA_DIR / "fingerprints"
+PHASH_FINGERPRINTS_DIR = FINGERPRINTS_DIR / "phash"
+BLOCKHASH_FINGERPRINTS_DIR = FINGERPRINTS_DIR / "blockhash"
 INDEXES_DIR = DATA_DIR / "indexes"
 MANIFESTS_DIR = DATA_DIR / "manifests"
 PARTITIONS_DIR = DATA_DIR / "partitions"
+PHASH_PARTITIONS_DIR = PARTITIONS_DIR / "phash"
+BLOCKHASH_PARTITIONS_DIR = PARTITIONS_DIR / "blockhash"
 JOBS_DIR = DATA_DIR / "jobs"
 TEMPORARY_DIR = DATA_DIR / "temporary"
 BACKUPS_DIR = DATA_DIR / "backups"
+BACKUPS_PARTITIONS_DIR = BACKUPS_DIR / "partitions"
+BACKUPS_PARTITIONS_PHASH_DIR = BACKUPS_PARTITIONS_DIR / "phash"
+BACKUPS_PARTITIONS_BLOCKHASH_DIR = BACKUPS_PARTITIONS_DIR / "blockhash"
+BACKUPS_PARTITIONS_INDEXES_DIR = BACKUPS_PARTITIONS_DIR / "indexes"
 
-DATA_DIRS = (
-    VIDEOS_DIR,
-    FINGERPRINTS_DIR,
-    INDEXES_DIR,
-    MANIFESTS_DIR,
-    PARTITIONS_DIR,
-    JOBS_DIR,
-    TEMPORARY_DIR,
-    BACKUPS_DIR,
-)
+def data_dirs() -> tuple[Path, ...]:
+    return (
+        VIDEOS_DIR,
+        FINGERPRINTS_DIR,
+        PHASH_FINGERPRINTS_DIR,
+        BLOCKHASH_FINGERPRINTS_DIR,
+        INDEXES_DIR,
+        MANIFESTS_DIR,
+        PARTITIONS_DIR,
+        PHASH_PARTITIONS_DIR,
+        BLOCKHASH_PARTITIONS_DIR,
+        JOBS_DIR,
+        TEMPORARY_DIR,
+        BACKUPS_DIR,
+        BACKUPS_PARTITIONS_DIR,
+        BACKUPS_PARTITIONS_PHASH_DIR,
+        BACKUPS_PARTITIONS_BLOCKHASH_DIR,
+        BACKUPS_PARTITIONS_INDEXES_DIR,
+    )
+
+
+DATA_DIRS = data_dirs()
 
 
 def _read_max_file_size() -> int:
@@ -40,7 +61,46 @@ def _read_max_file_size() -> int:
 # Gestión de tamaño: 0 significa sin límite.
 MAX_FILE_SIZE_BYTES = _read_max_file_size()
 FFPROBE_BIN = os.getenv("FFPROBE_BIN", "ffprobe")
+FFMPEG_BIN = os.getenv("FFMPEG_BIN", "ffmpeg")
 FFPROBE_TIMEOUT_SECONDS = 60
+FFMPEG_TIMEOUT_SECONDS = 300
+
+
+def _read_positive_int(name: str, default: int) -> int:
+    raw_value = os.getenv(name, str(default)).strip()
+    try:
+        value = int(raw_value)
+    except ValueError as exc:
+        raise ValueError(f"{name} debe ser un entero positivo") from exc
+    if value <= 0:
+        raise ValueError(f"{name} debe ser un entero positivo")
+    return value
+
+
+def _read_positive_float(name: str, default: float) -> float:
+    raw_value = os.getenv(name, str(default)).strip()
+    try:
+        value = float(raw_value)
+    except ValueError as exc:
+        raise ValueError(f"{name} debe ser un número positivo") from exc
+    if value <= 0:
+        raise ValueError(f"{name} debe ser un número positivo")
+    return value
+
+
+SAMPLING_PROFILES = {
+    "low": _read_positive_float("SAMPLING_LOW_HZ", 0.5),
+    "standard": _read_positive_float("SAMPLING_STANDARD_HZ", 1.0),
+    "high": _read_positive_float("SAMPLING_HIGH_HZ", 2.0),
+    "dense": _read_positive_float("SAMPLING_DENSE_HZ", 4.0),
+}
+SAMPLING_DEFAULT_PROFILE = os.getenv(
+    "SAMPLING_DEFAULT_PROFILE", "standard"
+).strip().lower()
+if SAMPLING_DEFAULT_PROFILE not in SAMPLING_PROFILES:
+    raise ValueError(
+        "SAMPLING_DEFAULT_PROFILE debe ser low, standard, high o dense"
+    )
 
 ALLOWED_FORMAT_TOKENS = frozenset({"mp4", "mov", "matroska", "webm", "avi"})
 ALLOWED_CODECS = frozenset({"h264", "hevc", "vp8", "vp9", "av1", "mpeg4"})
@@ -48,8 +108,48 @@ ALLOWED_CODECS = frozenset({"h264", "hevc", "vp8", "vp9", "av1", "mpeg4"})
 CATALOG_VERSION = 1
 CATALOG_FILENAME = "catalog.jsonl"
 CATALOG_INDEX_FILENAME = "catalog.offsets.bin"
+FRAMES_DIRNAME = "frames"
+FRAMES_MANIFEST_FILENAME = "frames.bin"
+
+
+def _package_version(distribution: str, fallback: str) -> str:
+    try:
+        return package_version(distribution)
+    except PackageNotFoundError:
+        return fallback
+
+
+PHASH_HASH_SIZE = 8
+PHASH_HIGHFREQ_FACTOR = 4
+PHASH_BITS = 64
+PHASH_LIBRARY_VERSION = _package_version("imagehash", "5.0.3")
+PHASH_VERSION = (
+    f"imagehash=={PHASH_LIBRARY_VERSION};"
+    f"hash_size={PHASH_HASH_SIZE};"
+    f"highfreq_factor={PHASH_HIGHFREQ_FACTOR}"
+)
+BLOCKHASH_MODE = 0
+BLOCKHASH_BITS = 256
+BLOCKHASH_LIBRARY_VERSION = _package_version(
+    "opencv-contrib-python-headless", "5.1.0.95"
+)
+BLOCKHASH_VERSION = (
+    f"opencv-contrib-python-headless=={BLOCKHASH_LIBRARY_VERSION};"
+    f"BlockMeanHash;mode={BLOCKHASH_MODE}"
+)
+
+FINGERPRINT_SCHEMA_VERSION = 1
+FINGERPRINT_PROFILE = "phash64_blockhash256_v1"
+FINGERPRINT_PROFILE_FIELD_SIZE = 48
+FINGERPRINT_VERSION_FIELD_SIZE = 96
+
+PARTITION_SCHEMA_VERSION = 1
+PARTITION_MAX_RECORDS = _read_positive_int("PARTITION_MAX_RECORDS", 10000)
+PARTITION_INDEX_FILENAME = "partitions.json"
+VIDEOS_INDEX_FILENAME = "videos.json"
+PARTITION_LOCK_FILENAME = ".partitions.lock"
 
 
 def ensure_directories() -> None:
-    for directory in DATA_DIRS:
+    for directory in data_dirs():
         directory.mkdir(parents=True, exist_ok=True)
