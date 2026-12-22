@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.compare import router as compare_router
 from app.api.health import router as health_router
 from app.api.maintenance import router as maintenance_router
 from app.api.videos import router as videos_router
@@ -17,4 +18,5 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="videoFinder", lifespan=lifespan)
 app.include_router(health_router)
 app.include_router(maintenance_router)
+app.include_router(compare_router)
 app.include_router(videos_router)

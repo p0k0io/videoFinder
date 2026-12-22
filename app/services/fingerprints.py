@@ -6,6 +6,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import cv2
 import imagehash
@@ -214,6 +215,57 @@ def _write_manifest(
         raise
 
 
+def _compute_samples_from_frames(
+    frame_samples: list[Any],
+) -> list[FingerprintSample]:
+    if not frame_samples:
+        raise FingerprintError("El manifiesto de fotogramas está vacío")
+    hasher = cv2.img_hash.BlockMeanHash_create(config.BLOCKHASH_MODE)
+    samples: list[FingerprintSample] = []
+    for frame in frame_samples:
+        if not frame.path.is_file():
+            raise FingerprintError(f"Falta el fotograma {frame.filename}")
+        try:
+            with Image.open(frame.path) as image:
+                rgb_image = image.convert("RGB")
+                phash_value = _compute_phash(rgb_image)
+                blockhash_value = _compute_blockhash(rgb_image, hasher)
+        except FingerprintError:
+            raise
+        except Exception as exc:
+            raise FingerprintError(
+                f"No se pudo calcular la huella de {frame.filename}: {exc}"
+            ) from exc
+        samples.append(
+            FingerprintSample(
+                frame_index=frame.frame_index,
+                pts_seconds=frame.pts_seconds,
+                phash=phash_value,
+                blockhash=blockhash_value,
+            )
+        )
+    return samples
+
+
+def compute_fingerprints_for_video(video_id: str) -> list[FingerprintSample]:
+    """Calcula huellas en memoria desde los fotogramas, sin persistirlas."""
+    validate_video_id(video_id)
+    frames_manifest_file = (
+        frames_directory(video_id) / config.FRAMES_MANIFEST_FILENAME
+    )
+    if not frames_manifest_file.is_file():
+        raise FingerprintError(
+            f"No existen fotogramas para el vídeo {video_id}"
+        )
+    try:
+        frame_samples = read_frames_manifest(video_id)
+    except Exception as exc:
+        raise FingerprintError(
+            f"No se pudo leer el manifiesto de fotogramas: {exc}"
+        ) from exc
+    return _compute_samples_from_frames(frame_samples)
+
+
 def generate_fingerprints(
     video_id: str,
     profile: str | None = None,
@@ -248,34 +300,8 @@ def generate_fingerprints(
         raise FingerprintError(
             f"No se pudo leer el manifiesto de fotogramas: {exc}"
         ) from exc
-    if not frame_samples:
-        raise FingerprintError("El manifiesto de fotogramas está vacío")
     frames_manifest_sha256 = hashlib.sha256(frames_manifest_bytes).hexdigest()
-
-    hasher = cv2.img_hash.BlockMeanHash_create(config.BLOCKHASH_MODE)
-    samples: list[FingerprintSample] = []
-    for frame in frame_samples:
-        if not frame.path.is_file():
-            raise FingerprintError(f"Falta el fotograma {frame.filename}")
-        try:
-            with Image.open(frame.path) as image:
-                rgb_image = image.convert("RGB")
-                phash_value = _compute_phash(rgb_image)
-                blockhash_value = _compute_blockhash(rgb_image, hasher)
-        except FingerprintError:
-            raise
-        except Exception as exc:
-            raise FingerprintError(
-                f"No se pudo calcular la huella de {frame.filename}: {exc}"
-            ) from exc
-        samples.append(
-            FingerprintSample(
-                frame_index=frame.frame_index,
-                pts_seconds=frame.pts_seconds,
-                phash=phash_value,
-                blockhash=blockhash_value,
-            )
-        )
+    samples = _compute_samples_from_frames(frame_samples)
 
     phash_sha256 = _write_fingerprint_file(
         phash_path,

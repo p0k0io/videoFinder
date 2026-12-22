@@ -77,6 +77,30 @@ def _read_positive_int(name: str, default: int) -> int:
     return value
 
 
+def _read_nonnegative_int(name: str, default: int) -> int:
+    raw_value = os.getenv(name, str(default)).strip()
+    try:
+        value = int(raw_value)
+    except ValueError as exc:
+        raise ValueError(f"{name} debe ser un entero >= 0") from exc
+    if value < 0:
+        raise ValueError(f"{name} debe ser un entero >= 0")
+    return value
+
+
+def _read_optional_nonnegative_int(name: str) -> int | None:
+    raw_value = os.getenv(name, "").strip()
+    if not raw_value or raw_value.lower() in {"none", "null"}:
+        return None
+    try:
+        value = int(raw_value)
+    except ValueError as exc:
+        raise ValueError(f"{name} debe ser un entero >= 0 o vacío") from exc
+    if value < 0:
+        raise ValueError(f"{name} debe ser un entero >= 0 o vacío")
+    return value
+
+
 def _read_positive_float(name: str, default: float) -> float:
     raw_value = os.getenv(name, str(default)).strip()
     try:
@@ -159,6 +183,28 @@ PHASH_IDMAP_FILENAME = "phash.idmap.bin"
 BLOCKHASH_IDMAP_FILENAME = "blockhash.idmap.bin"
 INDEX_LOCK_FILENAME = ".indexes.lock"
 SEARCH_DEFAULT_K = 10
+
+CANDIDATE_K_PHASH = _read_positive_int("CANDIDATE_K_PHASH", 10)
+CANDIDATE_K_BLOCKHASH = _read_positive_int("CANDIDATE_K_BLOCKHASH", 10)
+CANDIDATE_MAX_DISTANCE_PHASH = _read_optional_nonnegative_int(
+    "CANDIDATE_MAX_DISTANCE_PHASH"
+)
+CANDIDATE_MAX_DISTANCE_BLOCKHASH = _read_optional_nonnegative_int(
+    "CANDIDATE_MAX_DISTANCE_BLOCKHASH"
+)
+CANDIDATE_MIN_MATCHES = _read_positive_int("CANDIDATE_MIN_MATCHES", 1)
+
+TEMPORAL_DELTA_TOLERANCE_US = _read_positive_int(
+    "TEMPORAL_DELTA_TOLERANCE_US", 500_000
+)
+TEMPORAL_MAX_GAP_US = _read_positive_int("TEMPORAL_MAX_GAP_US", 2_000_000)
+TEMPORAL_MIN_MATCHES = _read_positive_int("TEMPORAL_MIN_MATCHES", 3)
+TEMPORAL_FULL_COVERAGE_MARGIN_US = _read_nonnegative_int(
+    "TEMPORAL_FULL_COVERAGE_MARGIN_US", 1_500_000
+)
+TEMPORAL_MAX_EVIDENCE_PER_QUERY_FRAME = _read_positive_int(
+    "TEMPORAL_MAX_EVIDENCE_PER_QUERY_FRAME", 10
+)
 
 
 def ensure_directories() -> None:

@@ -1,6 +1,10 @@
+from pathlib import Path
+
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 
+from app.models.bulk import BulkVideosResponse
 from app.models.video import ProcessResponse, VideoListResponse, VideoRecord
+from app.services.bulk import process_bulk_zip, stage_zip_upload
 from app.services.catalog import catalog_store
 from app.services.errors import (
     DuplicateVideoError,
@@ -111,6 +115,27 @@ async def create_video(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+
+
+@router.post("/videos/bulk", response_model=BulkVideosResponse)
+@router.post("/bulk-videos", response_model=BulkVideosResponse)
+async def bulk_videos(file: UploadFile = File(...)):
+    temp_zip: Path | None = None
+    try:
+        temp_zip = await stage_zip_upload(file)
+        try:
+            summary = await process_bulk_zip(
+                temp_zip, catalog_store, get_partition_store()
+            )
+        except InvalidVideoError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        return BulkVideosResponse(**summary)
+    finally:
+        if temp_zip is not None:
+            temp_zip.unlink(missing_ok=True)
 
 
 @router.post("/api/process", response_model=ProcessResponse)
