@@ -36,6 +36,7 @@ class CompareSegment(BaseModel):
     candidate_duration_us: int | None = None
     algorithms: list[str]
     distances: SegmentDistances
+    average_hamming_distance: float | None = None
     relation: Literal["full", "partial", "contained", "contains"]
 
 

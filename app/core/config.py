@@ -101,6 +101,26 @@ def _read_optional_nonnegative_int(name: str) -> int | None:
     return value
 
 
+def _read_nonnegative_float(name: str, default: float) -> float:
+    raw_value = os.getenv(name, str(default)).strip()
+    try:
+        value = float(raw_value)
+    except ValueError as exc:
+        raise ValueError(f"{name} debe ser un número >= 0") from exc
+    if value < 0:
+        raise ValueError(f"{name} debe ser un número >= 0")
+    return value
+
+
+def _read_bool(name: str, default: bool) -> bool:
+    raw_value = os.getenv(name, str(default)).strip().lower()
+    if raw_value in {"1", "true", "yes", "on"}:
+        return True
+    if raw_value in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} debe ser booleano (true/false)")
+
+
 def _read_positive_float(name: str, default: float) -> float:
     raw_value = os.getenv(name, str(default)).strip()
     try:
@@ -205,6 +225,33 @@ TEMPORAL_FULL_COVERAGE_MARGIN_US = _read_nonnegative_int(
 TEMPORAL_MAX_EVIDENCE_PER_QUERY_FRAME = _read_positive_int(
     "TEMPORAL_MAX_EVIDENCE_PER_QUERY_FRAME", 10
 )
+
+SCORE_VERSION = "heuristic_v1"
+SCORE_WEIGHT_COVERAGE_NEW = _read_nonnegative_float(
+    "SCORE_WEIGHT_COVERAGE_NEW", 0.35
+)
+SCORE_WEIGHT_COVERAGE_CANDIDATE = _read_nonnegative_float(
+    "SCORE_WEIGHT_COVERAGE_CANDIDATE", 0.20
+)
+SCORE_WEIGHT_CONTINUITY = _read_nonnegative_float(
+    "SCORE_WEIGHT_CONTINUITY", 0.20
+)
+SCORE_WEIGHT_MATCH_RATIO = _read_nonnegative_float(
+    "SCORE_WEIGHT_MATCH_RATIO", 0.15
+)
+SCORE_WEIGHT_DISTANCE_QUALITY = _read_nonnegative_float(
+    "SCORE_WEIGHT_DISTANCE_QUALITY", 0.10
+)
+SCORE_CONFIDENCE_PARTIAL_MIN = _read_nonnegative_float(
+    "SCORE_CONFIDENCE_PARTIAL_MIN", 0.50
+)
+SCORE_CONFIDENCE_VISUAL_DUPLICATE_MIN = _read_nonnegative_float(
+    "SCORE_CONFIDENCE_VISUAL_DUPLICATE_MIN", 0.85
+)
+SCORE_INCLUDE_PROBABLE = _read_bool("SCORE_INCLUDE_PROBABLE", True)
+SCORE_EXCLUDE_NO_MATCH = _read_bool("SCORE_EXCLUDE_NO_MATCH", True)
+
+JOBS_LOCK_FILENAME = ".jobs.lock"
 
 
 def ensure_directories() -> None:

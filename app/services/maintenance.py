@@ -11,6 +11,7 @@ KEEP_FILES = {
     ".gitkeep",
     config.PARTITION_LOCK_FILENAME,
     config.INDEX_LOCK_FILENAME,
+    config.JOBS_LOCK_FILENAME,
 }
 
 

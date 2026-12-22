@@ -238,18 +238,25 @@ def _segment_from_chain(
         if any(name in item.algorithms for item in chain)
     ]
     distances: dict[str, int | float | None] = {}
+    all_distances: list[int] = []
     for algorithm in ("phash", "blockhash"):
         values = [
             item.algorithms[algorithm]
             for item in chain
             if algorithm in item.algorithms
         ]
+        all_distances.extend(values)
         if values:
             distances[f"{algorithm}_min"] = min(values)
             distances[f"{algorithm}_avg"] = round(sum(values) / len(values), 2)
         else:
             distances[f"{algorithm}_min"] = None
             distances[f"{algorithm}_avg"] = None
+    average_hamming_distance = (
+        round(sum(all_distances) / len(all_distances), 2)
+        if all_distances
+        else None
+    )
 
     gap_threshold_us = int(round(expected_interval_us * 1.5))
     gaps = 0
@@ -284,6 +291,7 @@ def _segment_from_chain(
         "candidate_duration_us": candidate_duration_us,
         "algorithms": algorithms,
         "distances": distances,
+        "average_hamming_distance": average_hamming_distance,
         "relation": relation,
     }
 

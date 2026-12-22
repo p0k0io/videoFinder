@@ -1,10 +1,17 @@
+import shutil
+import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 
-from app.models.bulk import BulkVideosResponse
+from app.core import config
+from app.models.bulk import BulkScanResponse, BulkVideosResponse
 from app.models.video import ProcessResponse, VideoListResponse, VideoRecord
-from app.services.bulk import process_bulk_zip, stage_zip_upload
+from app.services.bulk import (
+    process_bulk_archive,
+    scan_bulk_archive,
+    stage_archive_upload,
+)
 from app.services.catalog import catalog_store
 from app.services.errors import (
     DuplicateVideoError,
@@ -117,25 +124,63 @@ async def create_video(
         ) from exc
 
 
-@router.post("/videos/bulk", response_model=BulkVideosResponse)
-@router.post("/bulk-videos", response_model=BulkVideosResponse)
-async def bulk_videos(file: UploadFile = File(...)):
-    temp_zip: Path | None = None
+async def _run_bulk_operation(file: UploadFile, scan_only: bool):
+    temp_archive: Path | None = None
+    extract_dir: Path | None = None
     try:
-        temp_zip = await stage_zip_upload(file)
+        temp_archive = await stage_archive_upload(file)
+        extract_dir = (
+            config.TEMPORARY_DIR / f"bulk-extract-{uuid.uuid4().hex}"
+        )
         try:
-            summary = await process_bulk_zip(
-                temp_zip, catalog_store, get_partition_store()
-            )
+            if scan_only:
+                summary = await scan_bulk_archive(
+                    temp_archive,
+                    extract_dir,
+                    catalog_store,
+                    get_partition_store(),
+                )
+            else:
+                summary = await process_bulk_archive(
+                    temp_archive,
+                    extract_dir,
+                    catalog_store,
+                    get_partition_store(),
+                )
         except InvalidVideoError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=str(exc),
             ) from exc
-        return BulkVideosResponse(**summary)
+        return summary
     finally:
-        if temp_zip is not None:
-            temp_zip.unlink(missing_ok=True)
+        if temp_archive is not None:
+            temp_archive.unlink(missing_ok=True)
+        if extract_dir is not None:
+            shutil.rmtree(extract_dir, ignore_errors=True)
+
+
+@router.post("/videos/bulk", response_model=BulkVideosResponse)
+async def bulk_videos(file: UploadFile = File(...)):
+    summary = await _run_bulk_operation(file, scan_only=False)
+    return BulkVideosResponse(**summary)
+
+
+@router.post("/videos/bulk-scan", response_model=BulkScanResponse)
+async def bulk_scan_videos(file: UploadFile = File(...)):
+    summary = await _run_bulk_operation(file, scan_only=True)
+    return BulkScanResponse(**summary)
+
+
+@router.get("/videos/{video_id}", response_model=VideoRecord)
+async def get_video(video_id: str):
+    record = catalog_store.get_by_id(video_id)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Vídeo no encontrado",
+        )
+    return VideoRecord(**record)
 
 
 @router.post("/api/process", response_model=ProcessResponse)

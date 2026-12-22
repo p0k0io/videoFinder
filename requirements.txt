@@ -8,5 +8,7 @@ opencv-contrib-python-headless==5.1.0.95
 imagehash==5.0.3
 faiss-cpu==1.16.1
 filelock==4.7.0
+py7zr==1.1.4
+rarfile==4.5
 pytest==9.2.0
 httpx==0.29.0

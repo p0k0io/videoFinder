@@ -17,6 +17,7 @@ def isolated_storage(tmp_path, monkeypatch):
         "phash_partitions": data / "partitions" / "phash",
         "blockhash_partitions": data / "partitions" / "blockhash",
         "indexes": data / "indexes",
+        "jobs": data / "jobs",
         "temporary": data / "temporary",
         "backups": data / "backups",
         "backups_partitions": data / "backups" / "partitions",
@@ -54,6 +55,7 @@ def isolated_storage(tmp_path, monkeypatch):
         config, "BLOCKHASH_PARTITIONS_DIR", dirs["blockhash_partitions"]
     )
     monkeypatch.setattr(config, "INDEXES_DIR", dirs["indexes"])
+    monkeypatch.setattr(config, "JOBS_DIR", dirs["jobs"])
     monkeypatch.setattr(config, "TEMPORARY_DIR", dirs["temporary"])
     monkeypatch.setattr(config, "BACKUPS_DIR", dirs["backups"])
     monkeypatch.setattr(
