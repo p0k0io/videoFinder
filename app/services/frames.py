@@ -124,7 +124,6 @@ def extract_frames(
         "-nostats",
         "-loglevel",
         "info",
-        "-autorotate",
         "-i",
         str(video_path),
         "-map",

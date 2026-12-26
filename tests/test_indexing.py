@@ -138,6 +138,32 @@ def test_rebuild_indexes_and_search(isolated_storage, store):
     assert block_hits[0].timestamp_us == 1_000_000
 
 
+def test_search_reuses_loaded_indexes_without_recovery(
+    isolated_storage, store, monkeypatch
+):
+    samples = _samples([0x1234], [bytes([0x12]) * 32])
+    store.add_video("vid_000001", samples)
+
+    recover_calls = 0
+    original_recover = store.recover
+
+    def count_recover_calls():
+        nonlocal recover_calls
+        recover_calls += 1
+        return original_recover()
+
+    monkeypatch.setattr(store, "recover", count_recover_calls)
+    rebuild_indexes(store)
+
+    for _ in range(2):
+        hits = search_similar(
+            "phash", 0x1234, partition_store=store
+        )
+        assert hits[0].video_id == "vid_000001"
+
+    assert recover_calls == 1
+
+
 def test_search_rebuilds_missing_and_stale_indexes(isolated_storage, store):
     samples1 = _samples([0x1111111111111111], [bytes([0x10]) * 32], [0.0])
     store.add_video("vid_000001", samples1)

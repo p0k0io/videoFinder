@@ -62,6 +62,19 @@ class SearchHit:
     flags: int
 
 
+@dataclass(frozen=True)
+class _SearchSnapshot:
+    storage_key: str
+    signature: tuple[tuple[str, int | None, int | None, int | None], ...]
+    indexes: dict[int, faiss.IndexBinary]
+    idmaps: dict[int, bytes]
+    partition_entries: dict[int, dict[str, Any]]
+    reverse_videos: dict[int, str]
+
+
+_SEARCH_SNAPSHOT: _SearchSnapshot | None = None
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -87,6 +100,50 @@ def _index_path(kind: int) -> Path:
 
 def _idmap_path(kind: int) -> Path:
     return config.INDEXES_DIR / _KIND_SPECS[kind]["idmap_filename"]
+
+
+def _search_cache_paths() -> list[Path]:
+    paths = [
+        _manifest_path(),
+        config.INDEXES_DIR / config.PARTITION_INDEX_FILENAME,
+        config.INDEXES_DIR / config.VIDEOS_INDEX_FILENAME,
+    ]
+    for kind in (HASH_KIND_PHASH, HASH_KIND_BLOCKHASH):
+        paths.extend((_index_path(kind), _idmap_path(kind)))
+    return paths
+
+
+def _search_cache_signature(
+) -> tuple[tuple[str, int | None, int | None, int | None], ...]:
+    signature = []
+    for path in _search_cache_paths():
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            signature.append((str(path), None, None, None))
+        else:
+            signature.append(
+                (
+                    str(path),
+                    stat.st_size,
+                    stat.st_mtime_ns,
+                    stat.st_ctime_ns,
+                )
+            )
+    return tuple(signature)
+
+
+def _storage_key() -> str:
+    return str(config.INDEXES_DIR.resolve())
+
+
+def _partition_entries(
+    partitions_manifest: dict[str, Any],
+) -> dict[int, dict[str, Any]]:
+    return {
+        int(item["partition_id"]): item
+        for item in partitions_manifest.get("partitions", [])
+    }
 
 
 def _normalize_kind(kind: int | str) -> int:
@@ -309,8 +366,9 @@ def _build_faiss_index(
 
 def _publish_indexes_locked(
     built: dict[int, tuple[faiss.IndexBinary, int, bytes, bytes]],
-    partitions_revision: int,
+    partitions_manifest: dict[str, Any],
 ) -> dict[str, Any]:
+    global _SEARCH_SNAPSHOT
     temp_files: list[tuple[Path, Path]] = []
     manifest_entries: dict[str, Any] = {}
     try:
@@ -337,11 +395,19 @@ def _publish_indexes_locked(
             "schema_version": config.INDEX_SCHEMA_VERSION,
             "index_type": config.INDEX_TYPE,
             "faiss_version": config.FAISS_LIBRARY_VERSION,
-            "partitions_revision": partitions_revision,
+            "partitions_revision": int(partitions_manifest["revision"]),
             "updated_at": _utc_now(),
             **manifest_entries,
         }
         _atomic_write_bytes(_manifest_path(), _json_bytes(manifest))
+        _SEARCH_SNAPSHOT = _SearchSnapshot(
+            storage_key=_storage_key(),
+            signature=_search_cache_signature(),
+            indexes={kind: item[0] for kind, item in built.items()},
+            idmaps={kind: item[3] for kind, item in built.items()},
+            partition_entries=_partition_entries(partitions_manifest),
+            reverse_videos=_reverse_video_map(),
+        )
         return manifest
     finally:
         for tmp_path, _ in temp_files:
@@ -368,7 +434,7 @@ def _rebuild_indexes_locked(
         elif expected_entries != entries:
             raise IndexingError("phash y blockhash tienen distinto número de entradas")
         built[kind] = (index, entries, _serialize_faiss(index), idmap_bytes)
-    return _publish_indexes_locked(built, int(partitions_manifest["revision"]))
+    return _publish_indexes_locked(built, partitions_manifest)
 
 
 def rebuild_indexes(
@@ -455,15 +521,17 @@ def update_indexes_after_append(
                     _serialize_faiss(index),
                     new_idmap_bytes,
                 )
-            return _publish_indexes_locked(built, current_revision)
+            return _publish_indexes_locked(built, partitions_manifest)
         except IndexingError:
             return _rebuild_indexes_locked(partitions_manifest)
 
 
 def _ensure_indexes_current_locked(
     partition_store: PartitionStore,
+    partitions_manifest: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    partitions_manifest = partition_store.recover()
+    if partitions_manifest is None:
+        partitions_manifest = partition_store.recover()
     current_revision = int(partitions_manifest["revision"])
     manifest = _read_json(_manifest_path())
     if _manifest_valid(manifest, current_revision) and manifest is not None:
@@ -566,6 +634,49 @@ def _reverse_video_map() -> dict[int, str]:
     return reverse
 
 
+def _search_snapshot_locked(
+    partition_store: PartitionStore,
+) -> _SearchSnapshot:
+    global _SEARCH_SNAPSHOT
+    storage_key = _storage_key()
+    signature = _search_cache_signature()
+    if (
+        _SEARCH_SNAPSHOT is not None
+        and _SEARCH_SNAPSHOT.storage_key == storage_key
+        and _SEARCH_SNAPSHOT.signature == signature
+    ):
+        return _SEARCH_SNAPSHOT
+
+    partitions_manifest = partition_store.recover()
+    manifest, partitions_manifest = _ensure_indexes_current_locked(
+        partition_store, partitions_manifest
+    )
+    indexes: dict[int, faiss.IndexBinary] = {}
+    idmaps: dict[int, bytes] = {}
+    for kind in (HASH_KIND_PHASH, HASH_KIND_BLOCKHASH):
+        spec = _KIND_SPECS[kind]
+        entry = manifest[spec["name"]]
+        entries = int(entry["entries"])
+        index = _deserialize_faiss(_resolve_path(entry["path"]).read_bytes())
+        if index.ntotal != entries or index.d != spec["bits"]:
+            raise IndexingError("Índice FAISS inconsistente")
+        idmap_bytes = _resolve_path(entry["idmap_path"]).read_bytes()
+        if len(idmap_bytes) != entries * 8:
+            raise IndexingError("Idmap inconsistente")
+        indexes[kind] = index
+        idmaps[kind] = idmap_bytes
+
+    _SEARCH_SNAPSHOT = _SearchSnapshot(
+        storage_key=storage_key,
+        signature=_search_cache_signature(),
+        indexes=indexes,
+        idmaps=idmaps,
+        partition_entries=_partition_entries(partitions_manifest),
+        reverse_videos=_reverse_video_map(),
+    )
+    return _SEARCH_SNAPSHOT
+
+
 def search_similar(
     kind: int | str,
     query_hash: int | bytes,
@@ -583,24 +694,18 @@ def search_similar(
     store = partition_store or get_partition_store()
 
     with _locked():
-        manifest, partitions_manifest = _ensure_indexes_current_locked(store)
-        entry = manifest[spec["name"]]
-        entries = int(entry["entries"])
+        snapshot = _search_snapshot_locked(store)
+        index = snapshot.indexes[normalized_kind]
+        idmap_bytes = snapshot.idmaps[normalized_kind]
+        entries = index.ntotal
         if entries == 0:
             return []
-        index = _deserialize_faiss(_resolve_path(entry["path"]).read_bytes())
         if index.ntotal != entries or index.d != spec["bits"]:
             raise IndexingError("Índice FAISS inconsistente")
-        idmap_bytes = _resolve_path(entry["idmap_path"]).read_bytes()
         if len(idmap_bytes) != entries * 8:
             raise IndexingError("Idmap inconsistente")
         k_effective = min(int(k), entries)
         distances, ids = index.search(query_vector, k_effective)
-        partition_entries = {
-            int(item["partition_id"]): item
-            for item in partitions_manifest.get("partitions", [])
-        }
-        reverse_videos = _reverse_video_map()
         hits: list[SearchHit] = []
         for faiss_id_raw, distance_raw in zip(ids[0], distances[0]):
             faiss_id = int(faiss_id_raw)
@@ -612,10 +717,10 @@ def search_similar(
             hash_id = _unpack_hash_id(idmap_bytes, faiss_id)
             video_key, timestamp_us, frame_number, flags = (
                 _resolve_hash_id_locked(
-                    normalized_kind, hash_id, partition_entries
+                    normalized_kind, hash_id, snapshot.partition_entries
                 )
             )
-            video_id = reverse_videos.get(video_key)
+            video_id = snapshot.reverse_videos.get(video_key)
             if video_id is None:
                 if video_key < (1 << 63):
                     video_id = f"vid_{video_key:06d}"
