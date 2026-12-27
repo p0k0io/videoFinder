@@ -29,6 +29,7 @@ def _segment(
     candidate_end_us: int = 3_000_000,
     new_duration_us: int = 4_000_000,
     candidate_duration_us: int = 4_000_000,
+    algorithms: list[str] | None = None,
 ) -> CompareSegment:
     return CompareSegment(
         candidate_video_id="vid_000001",
@@ -42,7 +43,7 @@ def _segment(
         segment_duration_us=new_end_us - new_start_us,
         new_duration_us=new_duration_us,
         candidate_duration_us=candidate_duration_us,
-        algorithms=["phash", "blockhash"],
+        algorithms=algorithms or ["phash", "blockhash"],
         distances=SegmentDistances(
             phash_min=1,
             phash_avg=2.0,
@@ -117,7 +118,7 @@ def test_partial_match_classification():
     assert match.matched_interval == [10.0, 16.0]
 
 
-def test_probable_match_below_partial_threshold():
+def test_probable_match_below_partial_threshold(monkeypatch):
     segment = _segment(
         matched_pairs=3,
         new_start_us=0,
@@ -127,6 +128,7 @@ def test_probable_match_below_partial_threshold():
         new_duration_us=100_000_000,
         candidate_duration_us=100_000_000,
     )
+    monkeypatch.setattr(config, "SCORE_INCLUDE_PROBABLE", True)
     match = score_candidate(
         _candidate([segment]),
         query_frame_count=100,
@@ -136,7 +138,29 @@ def test_probable_match_below_partial_threshold():
     assert match.confidence < config.SCORE_CONFIDENCE_PARTIAL_MIN
 
 
-def test_candidate_without_segment_is_probable():
+def test_single_algorithm_segment_is_not_a_match_by_default(monkeypatch):
+    monkeypatch.setattr(config, "SCORE_INCLUDE_PROBABLE", False)
+    match = score_candidate(
+        _candidate([_segment(algorithms=["blockhash"])]),
+        query_frame_count=4,
+        new_duration_us=4_000_000,
+    )
+
+    assert match.match_type == "no_match"
+
+
+def test_single_algorithm_segment_can_be_exposed_as_probable(monkeypatch):
+    monkeypatch.setattr(config, "SCORE_INCLUDE_PROBABLE", True)
+    match = score_candidate(
+        _candidate([_segment(algorithms=["blockhash"])]),
+        query_frame_count=4,
+        new_duration_us=4_000_000,
+    )
+
+    assert match.match_type == "probable_match"
+
+
+def test_candidate_without_segment_is_probable(monkeypatch):
     matches = [
         CompareMatch(
             query_frame_index=index,
@@ -151,6 +175,7 @@ def test_candidate_without_segment_is_probable():
         for index in range(3)
     ]
     candidate = _candidate([], matches=matches)
+    monkeypatch.setattr(config, "SCORE_INCLUDE_PROBABLE", True)
     match = score_candidate(
         candidate,
         query_frame_count=10,
@@ -166,6 +191,86 @@ def test_candidate_without_segment_is_probable():
     assert match.matched_interval == [0.0, 6.0]
     assert match.phash_average_distance == 2.0
     assert match.blockhash_average_distance == 5.0
+
+
+def test_no_segment_counts_each_query_frame_once(monkeypatch):
+    matches = [
+        CompareMatch(
+            query_frame_index=0,
+            query_timestamp_us=0,
+            candidate_hash_id=100,
+            candidate_timestamp_us=0,
+            algorithms={
+                "phash": AlgorithmDistance(distance=2),
+                "blockhash": AlgorithmDistance(distance=10),
+            },
+        ),
+        CompareMatch(
+            query_frame_index=0,
+            query_timestamp_us=0,
+            candidate_hash_id=101,
+            candidate_timestamp_us=500_000,
+            algorithms={"phash": AlgorithmDistance(distance=4)},
+        ),
+        CompareMatch(
+            query_frame_index=1,
+            query_timestamp_us=1_000_000,
+            candidate_hash_id=102,
+            candidate_timestamp_us=1_000_000,
+            algorithms={"phash": AlgorithmDistance(distance=3)},
+        ),
+    ]
+    monkeypatch.setattr(config, "SCORE_INCLUDE_PROBABLE", True)
+
+    match = score_candidate(
+        _candidate([], matches=matches),
+        query_frame_count=4,
+        new_duration_us=4_000_000,
+    )
+
+    assert match.matched_frames == 2
+    assert match.match_ratio == 0.5
+    assert match.phash_average_distance == 2.5
+    assert match.blockhash_average_distance == 10.0
+    assert match.average_hamming_distance == 5.0
+
+
+def test_longer_temporal_chain_precedes_higher_confidence():
+    short = _candidate(
+        [
+            _segment(
+                matched_pairs=3,
+                new_end_us=2_000_000,
+                candidate_end_us=2_000_000,
+            )
+        ],
+        video_id="vid_000001",
+    )
+    long = _candidate(
+        [
+            _segment(
+                matched_pairs=6,
+                new_end_us=5_000_000,
+                candidate_end_us=5_000_000,
+                new_duration_us=10_000_000,
+                candidate_duration_us=10_000_000,
+            )
+        ],
+        video_id="vid_000002",
+    )
+    response = CompareResponse(
+        query=QueryInfo(
+            sha256="a" * 64, duration_us=10_000_000, frame_count=10
+        ),
+        candidates=[short, long],
+    )
+
+    results = score_candidates(response)
+
+    assert [result.video_id for result in results] == [
+        "vid_000002",
+        "vid_000001",
+    ]
 
 
 def test_probable_can_be_disabled_and_no_match_filtered(monkeypatch):
@@ -193,7 +298,8 @@ def test_probable_can_be_disabled_and_no_match_filtered(monkeypatch):
     assert matches_result[0].match_type == "no_match"
 
 
-def test_score_candidates_sorted_by_confidence():
+def test_score_candidates_sorted_by_confidence(monkeypatch):
+    monkeypatch.setattr(config, "SCORE_INCLUDE_PROBABLE", True)
     high = _candidate(
         [_segment()],
         video_id="vid_000001",

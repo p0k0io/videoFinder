@@ -4,6 +4,7 @@ import os
 import struct
 import threading
 import uuid
+from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -49,6 +50,15 @@ _KIND_SPECS = {
         "idmap_filename": config.BLOCKHASH_IDMAP_FILENAME,
     },
 }
+_PARTITION_METADATA_DTYPE = np.dtype(
+    [
+        ("hash_id", ">u8"),
+        ("video_key", ">u8"),
+        ("timestamp_us", ">u8"),
+        ("frame_number", ">u8"),
+        ("flags", ">u4"),
+    ]
+)
 
 
 @dataclass(frozen=True)
@@ -68,7 +78,7 @@ class _SearchSnapshot:
     signature: tuple[tuple[str, int | None, int | None, int | None], ...]
     indexes: dict[int, faiss.IndexBinary]
     idmaps: dict[int, bytes]
-    partition_entries: dict[int, dict[str, Any]]
+    partition_metadata: dict[int, np.ndarray]
     reverse_videos: dict[int, str]
 
 
@@ -135,15 +145,6 @@ def _search_cache_signature(
 
 def _storage_key() -> str:
     return str(config.INDEXES_DIR.resolve())
-
-
-def _partition_entries(
-    partitions_manifest: dict[str, Any],
-) -> dict[int, dict[str, Any]]:
-    return {
-        int(item["partition_id"]): item
-        for item in partitions_manifest.get("partitions", [])
-    }
 
 
 def _normalize_kind(kind: int | str) -> int:
@@ -405,7 +406,7 @@ def _publish_indexes_locked(
             signature=_search_cache_signature(),
             indexes={kind: item[0] for kind, item in built.items()},
             idmaps={kind: item[3] for kind, item in built.items()},
-            partition_entries=_partition_entries(partitions_manifest),
+            partition_metadata=_load_partition_metadata(partitions_manifest),
             reverse_videos=_reverse_video_map(),
         )
         return manifest
@@ -562,23 +563,20 @@ def _query_vector(kind: int, query_hash: int | bytes) -> np.ndarray:
     return np.frombuffer(data, dtype=np.uint8).reshape(1, spec["entry_size"]).copy()
 
 
-def _resolve_hash_id_locked(
-    kind: int,
-    hash_id: int,
-    partition_entries: dict[int, dict[str, Any]],
-) -> tuple[int, int, int, int]:
-    partition_id = hash_id >> 32
-    local_index = hash_id & 0xFFFFFFFF
-    entry = partition_entries.get(partition_id)
-    if entry is None:
-        raise IndexingError(f"No existe la partición {partition_id}")
-    spec = _KIND_SPECS[kind]
-    metadata_path = _resolve_path(entry[spec["name"]]["metadata_path"])
-    if not metadata_path.is_file():
-        raise IndexingError("Metadata de partición no encontrada")
-    with open(metadata_path, "rb") as metadata_file:
-        header = metadata_file.read(PARTITION_META_HEADER.size)
-        if len(header) < PARTITION_META_HEADER.size:
+def _load_partition_metadata(
+    partitions_manifest: dict[str, Any],
+) -> dict[int, np.ndarray]:
+    metadata: dict[int, np.ndarray] = {}
+    for entry in partitions_manifest.get("partitions", []):
+        partition_id = int(entry["partition_id"])
+        record_count = int(entry["record_count"])
+        metadata_path = _resolve_path(
+            entry["phash"]["metadata_path"]
+        )
+        if not metadata_path.is_file():
+            raise IndexingError("Metadata de partición no encontrada")
+        data = metadata_path.read_bytes()
+        if len(data) < PARTITION_META_HEADER.size:
             raise IndexingError("Metadata de partición inválida")
         (
             magic,
@@ -588,34 +586,56 @@ def _resolve_hash_id_locked(
             reserved,
             stored_pid,
             stored_count,
-        ) = PARTITION_META_HEADER.unpack(header)
+        ) = PARTITION_META_HEADER.unpack_from(data, 0)
         if (
             magic != PARTITION_META_MAGIC
             or schema_version != config.PARTITION_SCHEMA_VERSION
-            or hash_kind != kind
+            or hash_kind != HASH_KIND_PHASH
             or record_size != PARTITION_META_RECORD.size
+            or record_size != _PARTITION_METADATA_DTYPE.itemsize
             or reserved != 0
             or stored_pid != partition_id
+            or stored_count != record_count
+            or len(data)
+            != PARTITION_META_HEADER.size
+            + record_count * PARTITION_META_RECORD.size
         ):
             raise IndexingError("Metadata de partición inválida")
-        if local_index >= stored_count:
-            raise IndexingError("hash_id fuera de la partición")
-        metadata_file.seek(
-            PARTITION_META_HEADER.size + local_index * PARTITION_META_RECORD.size
+        records = np.frombuffer(
+            data,
+            dtype=_PARTITION_METADATA_DTYPE,
+            count=record_count,
+            offset=PARTITION_META_HEADER.size,
         )
-        record_bytes = metadata_file.read(PARTITION_META_RECORD.size)
-        if len(record_bytes) != PARTITION_META_RECORD.size:
-            raise IndexingError("Metadata de partición incompleta")
-        (
-            stored_hash_id,
-            video_key,
-            timestamp_us,
-            frame_number,
-            flags,
-        ) = PARTITION_META_RECORD.unpack(record_bytes)
-        if stored_hash_id != hash_id:
+        expected_hash_ids = (
+            (partition_id << 32) | np.arange(record_count, dtype=np.uint64)
+        )
+        if not np.array_equal(records["hash_id"], expected_hash_ids):
             raise IndexingError("hash_id no coincide con metadata")
-        return video_key, timestamp_us, frame_number, flags
+        metadata[partition_id] = records
+    return metadata
+
+
+def _metadata_for_hash_id(
+    snapshot: _SearchSnapshot,
+    hash_id: int,
+) -> tuple[int, int, int, int]:
+    partition_id = hash_id >> 32
+    local_index = hash_id & 0xFFFFFFFF
+    records = snapshot.partition_metadata.get(partition_id)
+    if records is None:
+        raise IndexingError(f"No existe la partición {partition_id}")
+    if local_index >= len(records):
+        raise IndexingError("hash_id fuera de la partición")
+    record = records[local_index]
+    if int(record["hash_id"]) != hash_id:
+        raise IndexingError("hash_id no coincide con metadata")
+    return (
+        int(record["video_key"]),
+        int(record["timestamp_us"]),
+        int(record["frame_number"]),
+        int(record["flags"]),
+    )
 
 
 def _reverse_video_map() -> dict[int, str]:
@@ -671,7 +691,7 @@ def _search_snapshot_locked(
         signature=_search_cache_signature(),
         indexes=indexes,
         idmaps=idmaps,
-        partition_entries=_partition_entries(partitions_manifest),
+        partition_metadata=_load_partition_metadata(partitions_manifest),
         reverse_videos=_reverse_video_map(),
     )
     return _SEARCH_SNAPSHOT
@@ -684,12 +704,33 @@ def search_similar(
     max_distance: int | None = None,
     partition_store: PartitionStore | None = None,
 ) -> list[SearchHit]:
+    return search_similar_many(
+        kind,
+        [query_hash],
+        k=k,
+        max_distance=max_distance,
+        partition_store=partition_store,
+    )[0]
+
+
+def search_similar_many(
+    kind: int | str,
+    query_hashes: Sequence[int | bytes],
+    k: int = config.SEARCH_DEFAULT_K,
+    max_distance: int | None = None,
+    partition_store: PartitionStore | None = None,
+) -> list[list[SearchHit]]:
     normalized_kind = _normalize_kind(kind)
     if int(k) <= 0:
         raise IndexingError("k debe ser mayor que 0")
     if max_distance is not None and int(max_distance) < 0:
         raise IndexingError("max_distance debe ser >= 0")
-    query_vector = _query_vector(normalized_kind, query_hash)
+    if not query_hashes:
+        return []
+    query_vectors = np.concatenate(
+        [_query_vector(normalized_kind, query_hash) for query_hash in query_hashes],
+        axis=0,
+    )
     spec = _KIND_SPECS[normalized_kind]
     store = partition_store or get_partition_store()
 
@@ -699,42 +740,46 @@ def search_similar(
         idmap_bytes = snapshot.idmaps[normalized_kind]
         entries = index.ntotal
         if entries == 0:
-            return []
+            return [[] for _ in query_hashes]
         if index.ntotal != entries or index.d != spec["bits"]:
             raise IndexingError("Índice FAISS inconsistente")
         if len(idmap_bytes) != entries * 8:
             raise IndexingError("Idmap inconsistente")
         k_effective = min(int(k), entries)
-        distances, ids = index.search(query_vector, k_effective)
-        hits: list[SearchHit] = []
-        for faiss_id_raw, distance_raw in zip(ids[0], distances[0]):
-            faiss_id = int(faiss_id_raw)
-            if faiss_id < 0:
-                continue
-            distance = int(distance_raw)
-            if max_distance is not None and distance > int(max_distance):
-                continue
-            hash_id = _unpack_hash_id(idmap_bytes, faiss_id)
-            video_key, timestamp_us, frame_number, flags = (
-                _resolve_hash_id_locked(
-                    normalized_kind, hash_id, snapshot.partition_entries
+        distances, ids = index.search(query_vectors, k_effective)
+        results: list[list[SearchHit]] = []
+        for row_ids, row_distances in zip(ids, distances):
+            hits: list[SearchHit] = []
+            for faiss_id_raw, distance_raw in zip(row_ids, row_distances):
+                faiss_id = int(faiss_id_raw)
+                if faiss_id < 0:
+                    continue
+                distance = int(distance_raw)
+                if max_distance is not None and distance > int(max_distance):
+                    continue
+                hash_id = _unpack_hash_id(idmap_bytes, faiss_id)
+                (
+                    video_key,
+                    timestamp_us,
+                    frame_number,
+                    flags,
+                ) = _metadata_for_hash_id(snapshot, hash_id)
+                video_id = snapshot.reverse_videos.get(video_key)
+                if video_id is None:
+                    if video_key < (1 << 63):
+                        video_id = f"vid_{video_key:06d}"
+                    else:
+                        video_id = f"key_{video_key:016x}"
+                hits.append(
+                    SearchHit(
+                        faiss_id=faiss_id,
+                        distance=distance,
+                        hash_id=hash_id,
+                        video_id=video_id,
+                        timestamp_us=timestamp_us,
+                        frame_number=frame_number,
+                        flags=flags,
+                    )
                 )
-            )
-            video_id = snapshot.reverse_videos.get(video_key)
-            if video_id is None:
-                if video_key < (1 << 63):
-                    video_id = f"vid_{video_key:06d}"
-                else:
-                    video_id = f"key_{video_key:016x}"
-            hits.append(
-                SearchHit(
-                    faiss_id=faiss_id,
-                    distance=distance,
-                    hash_id=hash_id,
-                    video_id=video_id,
-                    timestamp_us=timestamp_us,
-                    frame_number=frame_number,
-                    flags=flags,
-                )
-            )
-        return hits
+            results.append(hits)
+        return results

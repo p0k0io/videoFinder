@@ -106,7 +106,12 @@ async def ingest_video(
             )
 
         try:
-            await to_thread.run_sync(extract_frames, temp_path, video_id, profile)
+            await to_thread.run_sync(
+                extract_frames,
+                temp_path,
+                video_id,
+                profile or config.SAMPLING_INGEST_PROFILE,
+            )
         except BaseException:
             if not target_frames_dir.exists():
                 catalog.release_video_id(video_id)

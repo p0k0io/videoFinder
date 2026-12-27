@@ -3,7 +3,9 @@ import json
 import struct
 import subprocess
 
+import cv2
 import pytest
+from PIL import Image, ImageDraw
 from fastapi.testclient import TestClient
 
 from app.api import videos as videos_api
@@ -16,12 +18,18 @@ from app.services.errors import (
 )
 from app.services.fingerprints import (
     blockhash_fingerprint_path,
+    _compute_phash,
+    _compute_phash_orientations,
+    _compute_blockhash,
+    _compute_samples_from_frames,
+    _crop_detected_bands,
+    _derive_blockhash_orientations,
     fingerprint_manifest_path,
     generate_fingerprints,
     phash_fingerprint_path,
     read_fingerprints,
 )
-from app.services.frames import extract_frames, frames_directory
+from app.services.frames import FrameSample, extract_frames, frames_directory
 from app.services.partitions import PartitionStore
 
 
@@ -182,6 +190,67 @@ def test_generate_fingerprints_invalid_profile(fingerprint_video, isolated_dirs)
         generate_fingerprints("vid_profile", "otro_perfil")
 
 
+def test_orientation_hashes_include_base_and_all_blockhash_layouts():
+    image = Image.new("RGB", (64, 64), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((8, 7, 29, 54), fill=(20, 120, 210))
+    draw.ellipse((35, 10, 57, 41), fill=(220, 30, 40))
+    transformed_images = (
+        image.transpose(Image.Transpose.ROTATE_90),
+        image.transpose(Image.Transpose.FLIP_LEFT_RIGHT),
+    )
+
+    phash_orientations = _compute_phash_orientations(image)
+    base_phash = _compute_phash(image)
+    blockhash = bytes(range(32))
+    blockhash_orientations = _derive_blockhash_orientations(blockhash)
+    hasher = cv2.img_hash.BlockMeanHash_create(config.BLOCKHASH_MODE)
+    actual_blockhash = _compute_blockhash(image, hasher)
+
+    assert len(phash_orientations) == 8
+    assert phash_orientations[0] == base_phash
+    assert len(blockhash_orientations) == 8
+    assert blockhash_orientations[0] == blockhash
+    derived_blockhashes = _derive_blockhash_orientations(actual_blockhash)
+    for transformed in transformed_images:
+        transformed_phashes = _compute_phash_orientations(transformed)
+        transformed_blockhash = _compute_blockhash(transformed, hasher)
+        assert all(
+            min((phash ^ candidate).bit_count()
+                for candidate in transformed_phashes)
+            <= 2
+            for phash in phash_orientations
+        )
+        assert transformed_blockhash in derived_blockhashes
+
+
+def test_detected_letterbox_bands_are_cropped_but_black_images_are_not():
+    image = Image.new("RGB", (100, 100), "black")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 15, 99, 84), fill=(80, 130, 190))
+
+    cropped = _crop_detected_bands(image)
+
+    assert cropped.size == (100, 70)
+    assert _crop_detected_bands(Image.new("RGB", (100, 100), "black")).size == (
+        100,
+        100,
+    )
+
+
+def test_low_variance_frames_are_skipped(tmp_path):
+    frame_path = tmp_path / "blank.jpg"
+    Image.new("RGB", (32, 32), "black").save(frame_path)
+    frame = FrameSample(
+        frame_index=0,
+        filename=frame_path.name,
+        pts_seconds=0.0,
+        path=frame_path,
+    )
+
+    assert _compute_samples_from_frames([frame]) == []
+
+
 def test_post_videos_generates_fingerprints(
     fingerprint_video, isolated_dirs, isolated_catalog
 ):
@@ -237,9 +306,16 @@ def test_post_videos_generates_fingerprints(
             encoding="utf-8"
         )
     )
-    assert index_manifest["phash"]["entries"] == 3
-    assert index_manifest["blockhash"]["entries"] == 3
+    assert index_manifest["phash"]["entries"] == 6
+    assert index_manifest["blockhash"]["entries"] == 6
 
     samples = read_fingerprints("vid_000001")
-    assert len(samples) == 3
-    assert [s.pts_seconds for s in samples] == [0.0, 1.0, 2.0]
+    assert len(samples) == 6
+    assert [s.pts_seconds for s in samples] == [
+        0.0,
+        0.5,
+        1.0,
+        1.5,
+        2.0,
+        2.5,
+    ]

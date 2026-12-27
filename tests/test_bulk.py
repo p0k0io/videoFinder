@@ -145,8 +145,8 @@ def test_bulk_zip_processes_all_videos(bulk_env, bulk_videos):
             encoding="utf-8"
         )
     )
-    assert index_manifest["phash"]["entries"] == 4
-    assert index_manifest["blockhash"]["entries"] == 4
+    assert index_manifest["phash"]["entries"] == 8
+    assert index_manifest["blockhash"]["entries"] == 8
     assert not list(isolated_storage["temporary"].glob("bulk-*"))
 
 

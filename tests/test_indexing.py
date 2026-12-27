@@ -13,6 +13,7 @@ from app.services.indexing import (
     HASH_KIND_PHASH,
     rebuild_indexes,
     search_similar,
+    search_similar_many,
     update_indexes_after_append,
 )
 from app.services.partitions import PartitionStore
@@ -162,6 +163,25 @@ def test_search_reuses_loaded_indexes_without_recovery(
         assert hits[0].video_id == "vid_000001"
 
     assert recover_calls == 1
+
+
+def test_search_many_matches_individual_search_results(isolated_storage, store):
+    samples = _samples(
+        [0x1234, 0x4321],
+        [bytes([0x12]) * 32, bytes([0x21]) * 32],
+    )
+    store.add_video("vid_000001", samples)
+
+    queries = [0x1234, 0x1235, 0x4321]
+    batch_results = search_similar_many(
+        "phash", queries, k=2, partition_store=store
+    )
+    individual_results = [
+        search_similar("phash", query, k=2, partition_store=store)
+        for query in queries
+    ]
+
+    assert batch_results == individual_results
 
 
 def test_search_rebuilds_missing_and_stale_indexes(isolated_storage, store):

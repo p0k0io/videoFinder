@@ -107,22 +107,37 @@ def _no_segment_metrics(
 ) -> dict[str, Any]:
     matches = candidate.matches
     unique_query_frames = {match.query_frame_index for match in matches}
-    matched_frames = len(matches)
+    matched_frames = len(unique_query_frames)
     match_ratio = _clamp(
-        len(unique_query_frames) / max(1, int(query_frame_count))
+        matched_frames / max(1, int(query_frame_count))
     )
 
-    all_distances: list[int] = []
-    phash_distances: list[int] = []
-    blockhash_distances: list[int] = []
+    distances_by_frame: dict[int, dict[str, int]] = {}
     for match in matches:
         for algorithm, evidence in match.algorithms.items():
             distance = int(evidence.distance)
-            all_distances.append(distance)
-            if algorithm == "phash":
-                phash_distances.append(distance)
-            elif algorithm == "blockhash":
-                blockhash_distances.append(distance)
+            frame_distances = distances_by_frame.setdefault(
+                match.query_frame_index, {}
+            )
+            frame_distances[algorithm] = min(
+                frame_distances.get(algorithm, distance), distance
+            )
+
+    all_distances = [
+        distance
+        for frame_distances in distances_by_frame.values()
+        for distance in frame_distances.values()
+    ]
+    phash_distances = [
+        distances["phash"]
+        for distances in distances_by_frame.values()
+        if "phash" in distances
+    ]
+    blockhash_distances = [
+        distances["blockhash"]
+        for distances in distances_by_frame.values()
+        if "blockhash" in distances
+    ]
 
     average = (
         round(sum(all_distances) / len(all_distances), 2)
@@ -213,14 +228,21 @@ def score_candidate(
         best_segment, metrics = max(
             scored,
             key=lambda item: (
-                item[1]["confidence"],
                 item[1]["matched_frames"],
+                item[1]["confidence"],
                 item[1]["coverage_new"],
                 item[1]["coverage_candidate"],
             ),
         )
         confidence = metrics["confidence"]
-        if (
+        has_algorithm_agreement = {"phash", "blockhash"}.issubset(
+            best_segment.algorithms
+        )
+        if not has_algorithm_agreement and config.SCORE_INCLUDE_PROBABLE:
+            match_type = "probable_match"
+        elif not has_algorithm_agreement:
+            match_type = "no_match"
+        elif (
             best_segment.relation == "full"
             and confidence >= config.SCORE_CONFIDENCE_VISUAL_DUPLICATE_MIN
         ):
@@ -288,12 +310,25 @@ def score_candidates(
         results.append(match)
     results.sort(
         key=lambda item: (
-            -item.confidence,
+            0 if item.match_type == "exact_duplicate" else 1,
             -(item.matched_frames or 0),
+            _normalized_distance(item),
+            -item.confidence,
             item.video_id,
         )
     )
     return results
+
+
+def _normalized_distance(match: SearchMatch) -> float:
+    distances = []
+    if match.phash_average_distance is not None:
+        distances.append(match.phash_average_distance / config.PHASH_BITS)
+    if match.blockhash_average_distance is not None:
+        distances.append(
+            match.blockhash_average_distance / config.BLOCKHASH_BITS
+        )
+    return sum(distances) / len(distances) if distances else 0.0
 
 
 def build_exact_duplicate_match(

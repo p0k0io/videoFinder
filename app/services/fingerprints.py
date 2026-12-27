@@ -45,6 +45,7 @@ class FingerprintSample:
     pts_seconds: float
     phash: int
     blockhash: bytes
+    orientation_hashes: tuple[tuple[int, bytes], ...] = ()
 
     @property
     def phash_hex(self) -> str:
@@ -94,6 +95,25 @@ def _compute_phash(image: Image.Image) -> int:
     return int.from_bytes(packed, "big")
 
 
+def _compute_phash_orientations(image: Image.Image) -> tuple[int, ...]:
+    thumbnail_size = config.PHASH_HASH_SIZE * config.PHASH_HIGHFREQ_FACTOR
+    thumbnail = image.convert("L").resize(
+        (thumbnail_size, thumbnail_size),
+        imagehash.ANTIALIAS,
+    )
+    pixels = np.asarray(thumbnail, dtype=np.uint8)
+    hashes: list[int] = []
+    for mirrored in (False, True):
+        base = np.fliplr(pixels) if mirrored else pixels
+        for rotation in range(4):
+            oriented = np.rot90(base, rotation)
+            oriented_image = Image.fromarray(
+                np.ascontiguousarray(oriented)
+            )
+            hashes.append(_compute_phash(oriented_image))
+    return tuple(hashes)
+
+
 def _compute_blockhash(image: Image.Image, hasher) -> bytes:
     rgb_array = np.asarray(image, dtype=np.uint8)
     bgr_array = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2BGR)
@@ -102,6 +122,58 @@ def _compute_blockhash(image: Image.Image, hasher) -> bytes:
     if len(digest_bytes) != _BLOCKHASH_BYTES:
         raise FingerprintError("Blockhash con longitud inesperada")
     return digest_bytes
+
+
+def _derive_blockhash_orientations(blockhash: bytes) -> tuple[bytes, ...]:
+    if len(blockhash) != _BLOCKHASH_BYTES:
+        raise FingerprintError("Blockhash con longitud inesperada")
+    bits = np.unpackbits(
+        np.frombuffer(blockhash, dtype=np.uint8), bitorder="little"
+    ).reshape(16, 16)
+    variants = []
+    for mirrored in (bits, np.fliplr(bits)):
+        for rotation in range(4):
+            variants.append(
+                np.packbits(
+                    np.rot90(mirrored, rotation).reshape(-1),
+                    bitorder="little",
+                ).tobytes()
+            )
+    return tuple(variants)
+
+
+def _edge_band_size(dark_edge: np.ndarray) -> int:
+    count = 0
+    for is_dark in dark_edge:
+        if not is_dark:
+            break
+        count += 1
+    minimum = max(2, int(round(len(dark_edge) * 0.03)))
+    return count if count >= minimum else 0
+
+
+def _crop_detected_bands(image: Image.Image) -> Image.Image:
+    rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    dark = gray <= 16
+    dark_rows = np.mean(dark, axis=1) >= 0.98
+    dark_columns = np.mean(dark, axis=0) >= 0.98
+
+    top = _edge_band_size(dark_rows)
+    bottom = _edge_band_size(dark_rows[::-1])
+    left = _edge_band_size(dark_columns)
+    right = _edge_band_size(dark_columns[::-1])
+
+    height, width = gray.shape
+    vertical_crop = top + bottom
+    horizontal_crop = left + right
+    if not (top and bottom and vertical_crop <= height * 0.45):
+        top = bottom = 0
+    if not (left and right and horizontal_crop <= width * 0.45):
+        left = right = 0
+    if not (top or bottom or left or right):
+        return image
+    return image.crop((left, top, width - right, height - bottom))
 
 
 def _write_fingerprint_file(
@@ -217,6 +289,8 @@ def _write_manifest(
 
 def _compute_samples_from_frames(
     frame_samples: list[Any],
+    *,
+    include_orientations: bool = False,
 ) -> list[FingerprintSample]:
     if not frame_samples:
         raise FingerprintError("El manifiesto de fotogramas está vacío")
@@ -228,8 +302,25 @@ def _compute_samples_from_frames(
         try:
             with Image.open(frame.path) as image:
                 rgb_image = image.convert("RGB")
+                rgb_image = _crop_detected_bands(rgb_image)
+                grayscale = np.asarray(rgb_image.convert("L"), dtype=np.uint8)
+                if float(np.var(grayscale)) < config.FRAME_MIN_VARIANCE:
+                    continue
                 phash_value = _compute_phash(rgb_image)
                 blockhash_value = _compute_blockhash(rgb_image, hasher)
+                orientation_hashes: tuple[tuple[int, bytes], ...] = ()
+                if include_orientations:
+                    phash_orientations = _compute_phash_orientations(rgb_image)
+                    if phash_orientations[0] != phash_value:
+                        raise FingerprintError(
+                            "pHash orientado no coincide con la huella base"
+                        )
+                    blockhash_orientations = _derive_blockhash_orientations(
+                        blockhash_value
+                    )
+                    orientation_hashes = tuple(
+                        zip(phash_orientations, blockhash_orientations)
+                    )
         except FingerprintError:
             raise
         except Exception as exc:
@@ -242,6 +333,7 @@ def _compute_samples_from_frames(
                 pts_seconds=frame.pts_seconds,
                 phash=phash_value,
                 blockhash=blockhash_value,
+                orientation_hashes=orientation_hashes,
             )
         )
     return samples
@@ -263,7 +355,14 @@ def compute_fingerprints_for_video(video_id: str) -> list[FingerprintSample]:
         raise FingerprintError(
             f"No se pudo leer el manifiesto de fotogramas: {exc}"
         ) from exc
-    return _compute_samples_from_frames(frame_samples)
+    samples = _compute_samples_from_frames(
+        frame_samples, include_orientations=True
+    )
+    if not samples:
+        raise FingerprintError(
+            "No hay fotogramas con información suficiente para buscar"
+        )
+    return samples
 
 
 def generate_fingerprints(
@@ -302,6 +401,10 @@ def generate_fingerprints(
         ) from exc
     frames_manifest_sha256 = hashlib.sha256(frames_manifest_bytes).hexdigest()
     samples = _compute_samples_from_frames(frame_samples)
+    if not samples:
+        raise FingerprintError(
+            "No hay fotogramas con información suficiente para indexar"
+        )
 
     phash_sha256 = _write_fingerprint_file(
         phash_path,

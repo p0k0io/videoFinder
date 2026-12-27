@@ -193,37 +193,85 @@ def test_single_algorithm_evidence_is_kept():
     assert segment["distances"]["blockhash_avg"] is None
 
 
-def test_candidate_grouping_and_ties(monkeypatch):
+def test_candidate_grouping_prefers_lower_distance_when_votes_tie(monkeypatch):
     samples = [
         FingerprintSample(0, 0.0, 1, bytes(32)),
         FingerprintSample(1, 1.0, 2, bytes([1]) * 32),
     ]
 
-    def fake_search(kind, query_hash, k, max_distance, partition_store):
+    def fake_search(kind, query_hashes, k, max_distance, partition_store):
         if kind == "phash":
-            return [
+            hits = [
                 SearchHit(0, 1, 100, "vid_B", 0, 0, 1),
                 SearchHit(1, 2, 200, "vid_A", 0, 0, 1),
             ]
-        return [
-            SearchHit(0, 3, 100, "vid_B", 0, 0, 1),
-            SearchHit(1, 4, 200, "vid_A", 0, 0, 1),
-        ]
+        else:
+            hits = [
+                SearchHit(0, 3, 100, "vid_B", 0, 0, 1),
+                SearchHit(1, 4, 200, "vid_A", 0, 0, 1),
+            ]
+        return [hits for _ in query_hashes]
 
-    monkeypatch.setattr("app.services.candidates.search_similar", fake_search)
+    monkeypatch.setattr(
+        "app.services.candidates.search_similar_many", fake_search
+    )
     candidates = find_candidates(samples, min_matches=1)
-    assert [c.candidate_video_id for c in candidates] == ["vid_A", "vid_B"]
+    assert [c.candidate_video_id for c in candidates] == ["vid_B", "vid_A"]
     for candidate in candidates:
         assert candidate.phash_matches == 2
         assert candidate.blockhash_matches == 2
-        assert candidate.total_matches == 4
+        assert candidate.total_matches == 2
         assert len(candidate.matches) == 4
+
+
+def test_orientation_variants_are_batched_and_selected_per_video(monkeypatch):
+    samples = [
+        FingerprintSample(
+            index,
+            float(index),
+            index,
+            bytes([index]) * 32,
+            tuple(
+                (index * 8 + orientation, bytes([orientation]) * 32)
+                for orientation in range(8)
+            ),
+        )
+        for index in range(2)
+    ]
+    batch_sizes: list[int] = []
+
+    def fake_search(kind, query_hashes, k, max_distance, partition_store):
+        batch_sizes.append(len(query_hashes))
+        rows = []
+        for query_index, _ in enumerate(query_hashes):
+            orientation = query_index % 8
+            if orientation in (0, 1):
+                distance = 4 if orientation == 0 else 0
+                rows.append(
+                    [SearchHit(0, distance, 100, "vid_A", 0, 0, 1)]
+                )
+            else:
+                rows.append([])
+        return rows
+
+    monkeypatch.setattr(
+        "app.services.candidates.search_similar_many", fake_search
+    )
+    candidates = find_candidates(samples, min_matches=2)
+
+    assert batch_sizes == [16, 16]
+    assert len(candidates) == 1
+    candidate = candidates[0]
+    assert candidate.total_matches == 2
+    assert candidate.phash_matches == 2
+    assert candidate.blockhash_matches == 2
+    assert {match.orientation_index for match in candidate.matches} == {1}
 
 
 def test_no_candidates_returns_empty(monkeypatch):
     monkeypatch.setattr(
-        "app.services.candidates.search_similar",
-        lambda *args, **kwargs: [],
+        "app.services.candidates.search_similar_many",
+        lambda kind, hashes, **kwargs: [[] for _ in hashes],
     )
     samples = [FingerprintSample(0, 0.0, 1, bytes(32))]
     assert find_candidates(samples) == []

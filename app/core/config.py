@@ -88,9 +88,14 @@ def _read_nonnegative_int(name: str, default: int) -> int:
     return value
 
 
-def _read_optional_nonnegative_int(name: str) -> int | None:
-    raw_value = os.getenv(name, "").strip()
-    if not raw_value or raw_value.lower() in {"none", "null"}:
+def _read_optional_nonnegative_int(
+    name: str, default: int | None = None
+) -> int | None:
+    raw_value = os.getenv(name)
+    if raw_value is None or not raw_value.strip():
+        return default
+    raw_value = raw_value.strip()
+    if raw_value.lower() in {"none", "null"}:
         return None
     try:
         value = int(raw_value)
@@ -145,6 +150,14 @@ if SAMPLING_DEFAULT_PROFILE not in SAMPLING_PROFILES:
     raise ValueError(
         "SAMPLING_DEFAULT_PROFILE debe ser low, standard, high o dense"
     )
+SAMPLING_INGEST_PROFILE = os.getenv(
+    "SAMPLING_INGEST_PROFILE", "high"
+).strip().lower()
+if SAMPLING_INGEST_PROFILE not in SAMPLING_PROFILES:
+    raise ValueError(
+        "SAMPLING_INGEST_PROFILE debe ser low, standard, high o dense"
+    )
+FRAME_MIN_VARIANCE = _read_nonnegative_float("FRAME_MIN_VARIANCE", 16.0)
 
 ALLOWED_FORMAT_TOKENS = frozenset({"mp4", "mov", "matroska", "webm", "avi"})
 ALLOWED_CODECS = frozenset({"h264", "hevc", "vp8", "vp9", "av1", "mpeg4"})
@@ -207,10 +220,10 @@ SEARCH_DEFAULT_K = 10
 CANDIDATE_K_PHASH = _read_positive_int("CANDIDATE_K_PHASH", 10)
 CANDIDATE_K_BLOCKHASH = _read_positive_int("CANDIDATE_K_BLOCKHASH", 10)
 CANDIDATE_MAX_DISTANCE_PHASH = _read_optional_nonnegative_int(
-    "CANDIDATE_MAX_DISTANCE_PHASH"
+    "CANDIDATE_MAX_DISTANCE_PHASH", 10
 )
 CANDIDATE_MAX_DISTANCE_BLOCKHASH = _read_optional_nonnegative_int(
-    "CANDIDATE_MAX_DISTANCE_BLOCKHASH"
+    "CANDIDATE_MAX_DISTANCE_BLOCKHASH", 50
 )
 CANDIDATE_MIN_MATCHES = _read_positive_int("CANDIDATE_MIN_MATCHES", 1)
 
@@ -226,7 +239,7 @@ TEMPORAL_MAX_EVIDENCE_PER_QUERY_FRAME = _read_positive_int(
     "TEMPORAL_MAX_EVIDENCE_PER_QUERY_FRAME", 10
 )
 
-SCORE_VERSION = "heuristic_v1"
+SCORE_VERSION = "heuristic_v2"
 SCORE_WEIGHT_COVERAGE_NEW = _read_nonnegative_float(
     "SCORE_WEIGHT_COVERAGE_NEW", 0.35
 )
@@ -248,7 +261,7 @@ SCORE_CONFIDENCE_PARTIAL_MIN = _read_nonnegative_float(
 SCORE_CONFIDENCE_VISUAL_DUPLICATE_MIN = _read_nonnegative_float(
     "SCORE_CONFIDENCE_VISUAL_DUPLICATE_MIN", 0.85
 )
-SCORE_INCLUDE_PROBABLE = _read_bool("SCORE_INCLUDE_PROBABLE", True)
+SCORE_INCLUDE_PROBABLE = _read_bool("SCORE_INCLUDE_PROBABLE", False)
 SCORE_EXCLUDE_NO_MATCH = _read_bool("SCORE_EXCLUDE_NO_MATCH", True)
 
 JOBS_LOCK_FILENAME = ".jobs.lock"

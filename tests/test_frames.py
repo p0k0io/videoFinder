@@ -185,10 +185,17 @@ def test_post_videos_extracts_frames_isolation(
 
     frames_root = temp_frames_dir / "frames" / "vid_000001"
     assert frames_root.is_dir()
-    assert len(list(frames_root.glob("frame_*.jpg"))) == 3
+    assert len(list(frames_root.glob("frame_*.jpg"))) == 6
     assert (frames_root / "frames.bin").is_file()
     samples = read_frames_manifest("vid_000001")
-    assert [sample.pts_seconds for sample in samples] == [0.0, 1.0, 2.0]
+    assert [sample.pts_seconds for sample in samples] == [
+        0.0,
+        0.5,
+        1.0,
+        1.5,
+        2.0,
+        2.5,
+    ]
     assert (isolated_storage["phash_partitions"] / "partition_000001.hashes").is_file()
     assert (
         isolated_storage["blockhash_partitions"] / "partition_000001.hashes"
@@ -225,7 +232,7 @@ def test_post_videos_collision_returns_409_without_touching(
 def test_post_videos_uses_profile_from_env(
     frame_media, isolated_catalog_env, temp_frames_dir, monkeypatch
 ):
-    monkeypatch.setattr(config, "SAMPLING_DEFAULT_PROFILE", "low")
+    monkeypatch.setattr(config, "SAMPLING_INGEST_PROFILE", "low")
     with TestClient(app) as client:
         response = client.post(
             "/videos",

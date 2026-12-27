@@ -100,7 +100,7 @@ def test_search_exact_duplicate_job_and_endpoints(search_env, search_media):
         assert payload["status"] == "completed"
         assert payload["query_video_id"].startswith("query_")
         assert payload["job_id"].startswith("job_")
-        assert payload["scoring_version"] == "heuristic_v1"
+        assert payload["scoring_version"] == "heuristic_v2"
         assert len(payload["matches"]) == 1
         match = payload["matches"][0]
         assert match["video_id"] == video_id
@@ -131,16 +131,16 @@ def test_search_exact_duplicate_job_and_endpoints(search_env, search_media):
         assert stats_response.status_code == 200
         stats = stats_response.json()
         assert stats["videos_total"] == 1
-        assert stats["phash_entries"] == 4
-        assert stats["blockhash_entries"] == 4
+        assert stats["phash_entries"] == 8
+        assert stats["blockhash_entries"] == 8
         assert stats["partitions_total"] == 1
         assert stats["partitions_open"] == 1
         assert stats["partitions_sealed"] == 0
-        assert stats["partition_records"] == 4
+        assert stats["partition_records"] == 8
         assert stats["index_type"] == "IndexBinaryFlat"
         assert stats["index_partitions_revision"] is not None
         assert stats["jobs_total"] >= 1
-        assert stats["scoring_version"] == "heuristic_v1"
+        assert stats["scoring_version"] == "heuristic_v2"
         assert stats["storage_bytes"]["indexes"] > 0
         assert len(list(isolated_storage["jobs"].glob("job_*.json"))) == 1
 
