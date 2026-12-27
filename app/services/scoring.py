@@ -268,6 +268,10 @@ def score_candidate(
             confidence=confidence,
             query_interval=query_interval,
             matched_interval=matched_interval,
+            orientation_index=candidate.orientation_index,
+            total_matches=candidate.total_matches,
+            matched_pairs=best_segment.matched_pairs,
+            evidence_pairs=candidate.evidence_pairs,
             **metrics,
         )
 
@@ -289,6 +293,10 @@ def score_candidate(
         confidence=confidence,
         query_interval=query_interval,
         matched_interval=matched_interval,
+        orientation_index=candidate.orientation_index,
+        total_matches=candidate.total_matches,
+        matched_pairs=0,
+        evidence_pairs=candidate.evidence_pairs,
         **metrics,
     )
 

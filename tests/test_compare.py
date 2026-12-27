@@ -112,7 +112,12 @@ def test_compare_endpoint_with_real_video(compare_env, compare_video_fixture):
     assert candidate["phash_matches"] >= 4
     assert candidate["blockhash_matches"] >= 4
     assert candidate["total_matches"] >= 4
-    assert len(candidate["matches"]) == candidate["total_matches"]
+    assert candidate["total_matches"] <= payload["query"]["frame_count"]
+    assert candidate["evidence_pairs"] == len(candidate["matches"])
+    assert (
+        len({match["query_frame_index"] for match in candidate["matches"]})
+        == candidate["total_matches"]
+    )
     first_match = candidate["matches"][0]
     assert "query_frame_index" in first_match
     assert "candidate_hash_id" in first_match

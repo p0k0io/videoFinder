@@ -26,6 +26,10 @@ class SearchMatch(BaseModel):
     coverage_candidate: float | None = None
     phash_average_distance: float | None = None
     blockhash_average_distance: float | None = None
+    orientation_index: int | None = None
+    total_matches: int | None = None
+    matched_pairs: int | None = None
+    evidence_pairs: int | None = None
 
 
 class SearchResponse(BaseModel):
@@ -34,3 +38,4 @@ class SearchResponse(BaseModel):
     status: str
     scoring_version: str
     matches: list[SearchMatch]
+    timings_ms: dict[str, float] | None = None

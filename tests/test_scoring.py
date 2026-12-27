@@ -118,6 +118,28 @@ def test_partial_match_classification():
     assert match.matched_interval == [10.0, 16.0]
 
 
+def test_partial_match_between_040_and_050_with_dual_hash(monkeypatch):
+    monkeypatch.setattr(config, "SCORE_CONFIDENCE_PARTIAL_MIN", 0.40)
+    monkeypatch.setattr(config, "SCORE_INCLUDE_PROBABLE", False)
+    segment = _segment(
+        relation="partial",
+        matched_pairs=5,
+        new_start_us=0,
+        new_end_us=3_000_000,
+        candidate_start_us=2_000_000,
+        candidate_end_us=5_000_000,
+        new_duration_us=20_000_000,
+        candidate_duration_us=20_000_000,
+    )
+    match = score_candidate(
+        _candidate([segment]),
+        query_frame_count=20,
+        new_duration_us=20_000_000,
+    )
+    assert 0.40 <= match.confidence < 0.50
+    assert match.match_type == "partial_match"
+
+
 def test_probable_match_below_partial_threshold(monkeypatch):
     segment = _segment(
         matched_pairs=3,

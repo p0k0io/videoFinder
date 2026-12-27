@@ -1,5 +1,6 @@
 import hashlib
 import shutil
+import time
 import uuid
 from functools import partial
 from pathlib import Path
@@ -37,6 +38,13 @@ from app.services.temporal import verify_candidates
 router = APIRouter(tags=["videos"])
 
 
+def _record_timing(
+    timings: dict[str, float], phase: str, started_at: float
+) -> None:
+    elapsed_ms = (time.perf_counter() - started_at) * 1000.0
+    timings[phase] = round(timings.get(phase, 0.0) + elapsed_ms, 3)
+
+
 def _sha256_file(path: Path) -> str:
     hasher = hashlib.sha256()
     with open(path, "rb") as source:
@@ -58,23 +66,37 @@ async def compare_video_path(
     max_distance_phash: int | None = None,
     max_distance_blockhash: int | None = None,
     partition_store: PartitionStore | None = None,
+    timings: dict[str, float] | None = None,
 ) -> CompareResponse:
     config.ensure_directories()
     query_id = query_id or f"query_{uuid.uuid4().hex}"
     source_path = Path(video_path)
+    request_timings = timings if timings is not None else {}
     try:
+        started_at = time.perf_counter()
         try:
             metadata = await to_thread.run_sync(probe_video, source_path)
         except FFprobeError as exc:
             raise InvalidVideoError(str(exc)) from exc
+        finally:
+            _record_timing(request_timings, "ffprobe", started_at)
 
+        started_at = time.perf_counter()
         await to_thread.run_sync(extract_frames, source_path, query_id, None)
+        _record_timing(request_timings, "ffmpeg", started_at)
+
+        started_at = time.perf_counter()
         query_samples = await to_thread.run_sync(
             compute_fingerprints_for_video, query_id
         )
-        if sha256 is None:
-            sha256 = await to_thread.run_sync(_sha256_file, source_path)
+        _record_timing(request_timings, "fingerprints", started_at)
 
+        if sha256 is None:
+            started_at = time.perf_counter()
+            sha256 = await to_thread.run_sync(_sha256_file, source_path)
+            _record_timing(request_timings, "upload", started_at)
+
+        started_at = time.perf_counter()
         store = partition_store or get_partition_store()
         candidates = await to_thread.run_sync(
             partial(
@@ -87,7 +109,13 @@ async def compare_video_path(
                 max_distance_blockhash=max_distance_blockhash,
             )
         )
+        _record_timing(request_timings, "faiss", started_at)
+
+        started_at = time.perf_counter()
         durations = await to_thread.run_sync(load_candidate_durations)
+        _record_timing(request_timings, "metadata", started_at)
+
+        started_at = time.perf_counter()
         new_duration_us = int(round(metadata.duration_seconds * 1_000_000))
         verified = await to_thread.run_sync(
             partial(
@@ -97,6 +125,7 @@ async def compare_video_path(
                 candidate_durations_us=durations,
             )
         )
+        _record_timing(request_timings, "temporal", started_at)
 
         candidate_results: list[CandidateResult] = []
         for candidate in verified:
@@ -124,6 +153,8 @@ async def compare_video_path(
                     total_matches=candidate.total_matches,
                     matches=matches,
                     segments=segments,
+                    orientation_index=candidate.orientation_index,
+                    evidence_pairs=candidate.evidence_pairs,
                 )
             )
         return CompareResponse(
@@ -133,6 +164,7 @@ async def compare_video_path(
                 frame_count=len(query_samples),
             ),
             candidates=candidate_results,
+            timings_ms=dict(request_timings),
         )
     finally:
         shutil.rmtree(frames_directory(query_id), ignore_errors=True)
@@ -143,9 +175,15 @@ async def compare_video(file: UploadFile = File(...)):
     query_id = f"query_{uuid.uuid4().hex}"
     temp_path: Path | None = None
     try:
+        timings: dict[str, float] = {}
+        started_at = time.perf_counter()
         temp_path, sha256, _ = await _write_temp_and_hash(file)
+        _record_timing(timings, "upload", started_at)
         return await compare_video_path(
-            temp_path, query_id=query_id, sha256=sha256
+            temp_path,
+            query_id=query_id,
+            sha256=sha256,
+            timings=timings,
         )
     except InvalidVideoError as exc:
         raise HTTPException(

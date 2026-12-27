@@ -1,10 +1,11 @@
+import time
 import uuid
 from pathlib import Path
 
 from anyio import to_thread
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 
-from app.api.compare import compare_video_path
+from app.api.compare import _record_timing, compare_video_path
 from app.core import config
 from app.models.search import SearchMatch, SearchResponse
 from app.services.candidates import load_candidate_durations
@@ -37,8 +38,12 @@ async def run_search_path(
     query_video_id: str,
     catalog: CatalogStore,
     partition_store: PartitionStore | None = None,
+    timings: dict[str, float] | None = None,
 ) -> list[SearchMatch]:
+    request_timings = timings if timings is not None else {}
+    started_at = time.perf_counter()
     existing = catalog.find_by_sha256(sha256)
+    _record_timing(request_timings, "metadata", started_at)
     if existing is not None:
         return [
             build_exact_duplicate_match(
@@ -52,9 +57,15 @@ async def run_search_path(
         query_id=query_video_id,
         sha256=sha256,
         partition_store=partition_store,
+        timings=request_timings,
     )
+    started_at = time.perf_counter()
     durations = await to_thread.run_sync(load_candidate_durations)
-    return score_candidates(compare_response, durations)
+    _record_timing(request_timings, "metadata", started_at)
+    started_at = time.perf_counter()
+    matches = score_candidates(compare_response, durations)
+    _record_timing(request_timings, "scoring", started_at)
+    return matches
 
 
 @router.post("/search", response_model=SearchResponse)
@@ -64,7 +75,10 @@ async def search_video(file: UploadFile = File(...)):
     job_id = job["job_id"]
     temp_path = None
     try:
+        timings: dict[str, float] = {}
+        started_at = time.perf_counter()
         temp_path, sha256, _ = await _write_temp_and_hash(file)
+        _record_timing(timings, "upload", started_at)
         update_job(job_id, status="running")
 
         matches = await run_search_path(
@@ -72,6 +86,7 @@ async def search_video(file: UploadFile = File(...)):
             sha256=sha256,
             query_video_id=query_video_id,
             catalog=catalog_store,
+            timings=timings,
         )
         response = SearchResponse(
             job_id=job_id,
@@ -79,6 +94,7 @@ async def search_video(file: UploadFile = File(...)):
             status="completed",
             scoring_version=config.SCORE_VERSION,
             matches=matches,
+            timings_ms=dict(timings),
         )
 
         update_job(

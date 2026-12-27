@@ -47,6 +47,8 @@ class CandidateResult(BaseModel):
     total_matches: int
     matches: list[CompareMatch]
     segments: list[CompareSegment]
+    orientation_index: int | None = None
+    evidence_pairs: int | None = None
 
 
 class QueryInfo(BaseModel):
@@ -58,3 +60,4 @@ class QueryInfo(BaseModel):
 class CompareResponse(BaseModel):
     query: QueryInfo
     candidates: list[CandidateResult]
+    timings_ms: dict[str, float] | None = None

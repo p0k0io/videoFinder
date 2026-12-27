@@ -7,7 +7,9 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(BASE_DIR / ".env")
 
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = Path(
+    os.getenv("VIDEOFINDER_DATA_DIR") or (BASE_DIR / "data")
+).expanduser()
 VIDEOS_DIR = DATA_DIR / "videos"
 FINGERPRINTS_DIR = DATA_DIR / "fingerprints"
 PHASH_FINGERPRINTS_DIR = FINGERPRINTS_DIR / "phash"
@@ -256,7 +258,7 @@ SCORE_WEIGHT_DISTANCE_QUALITY = _read_nonnegative_float(
     "SCORE_WEIGHT_DISTANCE_QUALITY", 0.10
 )
 SCORE_CONFIDENCE_PARTIAL_MIN = _read_nonnegative_float(
-    "SCORE_CONFIDENCE_PARTIAL_MIN", 0.50
+    "SCORE_CONFIDENCE_PARTIAL_MIN", 0.40
 )
 SCORE_CONFIDENCE_VISUAL_DUPLICATE_MIN = _read_nonnegative_float(
     "SCORE_CONFIDENCE_VISUAL_DUPLICATE_MIN", 0.85

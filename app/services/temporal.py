@@ -28,6 +28,8 @@ class VerifiedCandidate:
     total_matches: int
     matches: list[FusedMatch] = field(default_factory=list)
     segments: list[dict[str, Any]] = field(default_factory=list)
+    orientation_index: int = 0
+    evidence_pairs: int = 0
 
 
 def fuse_candidate_matches(
@@ -372,9 +374,13 @@ def verify_candidates(
                 blockhash_matches=sum(
                     1 for match in fused if "blockhash" in match.algorithms
                 ),
-                total_matches=len(fused),
+                total_matches=len(
+                    {match.query_frame_index for match in fused}
+                ),
                 matches=fused,
                 segments=segments,
+                orientation_index=candidate.orientation_index,
+                evidence_pairs=len(fused),
             )
         )
     return verified

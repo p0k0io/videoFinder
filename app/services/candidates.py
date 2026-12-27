@@ -32,6 +32,7 @@ class CandidateGroup:
     blockhash_matches: int
     total_matches: int
     matches: list[RawMatch] = field(default_factory=list)
+    orientation_index: int = 0
 
 
 def _to_us(seconds: float) -> int:
@@ -180,6 +181,7 @@ def find_candidates(
                 orientation_matches[orientation]
             ),
         )
+        group.orientation_index = int(selected_orientation)
         group.matches = [
             match
             for match in group.matches
