@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>videoFinder</title>
-    <link rel="stylesheet" href="/static/styles.css?v=3">
+    <link rel="stylesheet" href="/static/styles.css?v=6">
   </head>
   <body>
     <main class="app">
@@ -39,6 +39,10 @@
             <span id="file-name" class="file-name">MP4, MOV, MKV, WEBM o AVI</span>
             <input id="file-input" name="file" type="file"
                    accept="video/*,.mp4,.mov,.mkv,.webm,.avi" hidden>
+          </label>
+          <label class="top-k-control" for="top-k">
+            Resultados a mostrar
+            <input id="top-k" name="top_k" type="number" min="1" max="100" value="5">
           </label>
           <p id="limit-hint" class="hint" hidden></p>
           <button id="submit-button" type="submit" disabled>
@@ -119,39 +123,42 @@
       <section id="result" class="result" hidden>
         <div class="result-heading">
           <div>
-            <p class="eyebrow">Coincidencia encontrada</p>
-            <h2 id="result-title">Vídeo identificado</h2>
+            <p class="eyebrow">Resultados de búsqueda</p>
+            <h2>Vídeos similares</h2>
+            <p class="results-note">Ordenados por puntuación de similitud; es una estimación heurística.</p>
           </div>
-          <span id="match-confidence" class="confidence">—</span>
+          <span id="results-count" class="confidence"></span>
         </div>
 
-        <dl class="metrics">
-          <div>
-            <dt>Coincidencia</dt>
-            <dd id="match-type">—</dd>
-          </div>
-          <div>
-            <dt>Tramo del clip</dt>
-            <dd id="query-range">—</dd>
-          </div>
-          <div>
-            <dt>Tramo del original</dt>
-            <dd id="matched-range">—</dd>
-          </div>
-        </dl>
-
-        <div class="players">
-          <article class="player">
-            <h3>Clip subido</h3>
+        <div class="comparison-grid">
+          <article class="compare-panel">
+            <h3>Clip consultado</h3>
             <video id="query-video" controls playsinline preload="metadata"></video>
           </article>
-          <article class="player">
-            <h3>Vídeo original</h3>
-            <video id="original-video" controls playsinline preload="metadata"></video>
-          </article>
+          <section class="compare-panel" aria-label="Vídeo parecido seleccionado">
+            <label class="match-selector-label" for="match-selector">
+              Vídeo parecido
+            </label>
+            <select id="match-selector"></select>
+            <div class="match-score-row">
+              <span id="match-type-text"></span>
+              <span id="match-confidence" class="confidence"></span>
+            </div>
+            <dl class="metrics">
+              <div>
+                <dt>Rango en tu clip</dt>
+                <dd id="query-range">—</dd>
+              </div>
+              <div>
+                <dt>Rango en el vídeo</dt>
+                <dd id="matched-range">—</dd>
+              </div>
+            </dl>
+            <video id="matched-video" controls playsinline preload="metadata"></video>
+          </section>
         </div>
       </section>
     </main>
-    <script src="/static/app.js?v=3" defer></script>
+    <script src="/static/app.js?v=6" defer></script>
   </body>
 </html>

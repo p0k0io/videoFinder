@@ -5,17 +5,19 @@
   const fileName = document.getElementById("file-name");
   const limitHint = document.getElementById("limit-hint");
   const submitButton = document.getElementById("submit-button");
+  const topKInput = document.getElementById("top-k");
   const status = document.getElementById("status");
   const errorBox = document.getElementById("error");
   const noResult = document.getElementById("no-result");
   const result = document.getElementById("result");
-  const matchType = document.getElementById("match-type");
+  const resultsCount = document.getElementById("results-count");
+  const queryVideo = document.getElementById("query-video");
+  const matchSelector = document.getElementById("match-selector");
+  const matchTypeText = document.getElementById("match-type-text");
   const matchConfidence = document.getElementById("match-confidence");
   const queryRange = document.getElementById("query-range");
   const matchedRange = document.getElementById("matched-range");
-  const resultTitle = document.getElementById("result-title");
-  const queryVideo = document.getElementById("query-video");
-  const originalVideo = document.getElementById("original-video");
+  const matchedVideo = document.getElementById("matched-video");
   const navButtons = document.querySelectorAll(".nav-button");
   const functionPanels = document.querySelectorAll(".function-panel");
   const ingestForm = document.getElementById("ingest-form");
@@ -36,6 +38,7 @@
   let selectedFile = null;
   let ingestSelectedFile = null;
   let bulkSelectedFile = null;
+  let currentMatches = [];
   let queryObjectUrl = null;
   let maxUploadBytes = 0;
 
@@ -87,15 +90,17 @@
 
   function releaseMedia() {
     queryVideo.pause();
-    originalVideo.pause();
+    matchedVideo.pause();
+    matchedVideo.removeAttribute("src");
+    matchedVideo.load();
+    matchSelector.replaceChildren();
+    currentMatches = [];
     if (queryObjectUrl) {
       URL.revokeObjectURL(queryObjectUrl);
       queryObjectUrl = null;
     }
     queryVideo.removeAttribute("src");
-    originalVideo.removeAttribute("src");
     queryVideo.load();
-    originalVideo.load();
   }
 
   function selectFile(file) {
@@ -136,29 +141,56 @@
     return fallback;
   }
 
-  function showResult(match, file) {
+  function showResults(matches, file) {
     releaseMedia();
+    queryObjectUrl = URL.createObjectURL(file);
+    queryVideo.src = queryObjectUrl;
+    resultsCount.textContent =
+      matches.length + (matches.length === 1 ? " resultado" : " resultados");
+    currentMatches = matches;
+    matches.forEach((match, index) => {
+      const value = Number(match.similarity_percentage);
+      const option = document.createElement("option");
+      option.value = String(index);
+      option.textContent =
+        "Resultado " +
+        (index + 1) +
+        " · " +
+        (Number.isFinite(value) ? value.toFixed(2) + " %" : "—") +
+        " · " +
+        match.video_id;
+      matchSelector.append(option);
+    });
+    matchSelector.value = "0";
+    renderSelectedMatch();
+    show(result);
+    result.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function renderSelectedMatch() {
+    const index = Number(matchSelector.value);
+    const match = currentMatches[index];
+    if (!match) {
+      return;
+    }
+
     const labels = {
       exact_duplicate: "Duplicado exacto",
       visual_duplicate: "Duplicado visual",
       partial_match: "Coincidencia parcial",
       probable_match: "Coincidencia probable",
     };
-    matchType.textContent = labels[match.match_type] || "Coincidencia";
-    resultTitle.textContent = "Vídeo identificado";
-    const confidence = Number(match.confidence);
-    matchConfidence.textContent = Number.isFinite(confidence)
-      ? (confidence * 100).toFixed(1) + " %"
+    const value = Number(match.similarity_percentage);
+    matchTypeText.textContent = labels[match.match_type] || "Similar";
+    matchConfidence.textContent = Number.isFinite(value)
+      ? value.toFixed(2) + " %"
       : "—";
     queryRange.textContent = formatRange(match.query_interval);
     matchedRange.textContent = formatRange(match.matched_interval);
-
-    queryObjectUrl = URL.createObjectURL(file);
-    queryVideo.src = queryObjectUrl;
-    originalVideo.src =
+    matchedVideo.pause();
+    matchedVideo.src =
       "/media/videos/" + encodeURIComponent(match.video_id);
-    show(result);
-    result.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    matchedVideo.load();
   }
 
   async function loadConfig() {
@@ -380,6 +412,11 @@
       );
       return;
     }
+    const topK = Number(topKInput.value);
+    if (!Number.isInteger(topK) || topK < 1 || topK > 100) {
+      setError("El número de resultados debe estar entre 1 y 100.");
+      return;
+    }
 
     submitButton.disabled = true;
     show(status);
@@ -387,7 +424,10 @@
     body.append("file", selectedFile, selectedFile.name);
 
     try {
-      const response = await fetch("/search", { method: "POST", body });
+      const response = await fetch(
+        "/search?top_k=" + encodeURIComponent(topK),
+        { method: "POST", body }
+      );
       let payload = null;
       try {
         payload = await response.json();
@@ -412,7 +452,7 @@
         show(noResult);
         return;
       }
-      showResult(matches[0], selectedFile);
+      showResults(matches, selectedFile);
     } catch (error) {
       releaseMedia();
       setError(
@@ -426,11 +466,11 @@
     }
   });
 
-  originalVideo.addEventListener("error", () => {
-    if (result.hidden) {
-      return;
+  matchSelector.addEventListener("change", renderSelectedMatch);
+  matchedVideo.addEventListener("error", () => {
+    if (!result.hidden) {
+      setError("No se pudo cargar el vídeo seleccionado.");
     }
-    setError("No se pudo cargar el vídeo original encontrado.");
   });
 
   loadConfig();

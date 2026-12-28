@@ -12,6 +12,22 @@ Búsqueda de videos por similitud visual. Dado un clip (recortado, reescalado, g
 6. **Verificación temporal:** exige cadenas de coincidencias coherentes en el tiempo.
 7. **Decisión:** `/search` requiere acuerdo de ambos hashes y confianza mínima de 0,40. Si no, no devuelve resultado.
 
+## API de búsqueda
+
+`POST /search` recibe un vídeo en el campo multipart `file` y devuelve los
+resultados ordenados por `similarity_percentage` descendente, con los rangos
+de tiempo del clip consultado y del vídeo de la biblioteca. Por defecto
+devuelve hasta 5 resultados. Cambia `top_k` para limitar la cantidad (de 1 a
+100):
+
+```bash
+curl -X POST "http://localhost:8000/search?top_k=10" \
+  -F "file=@clip.mp4"
+```
+
+`similarity_percentage` es la puntuación heurística de similitud expresada
+como porcentaje, no una probabilidad estadística.
+
 ## Ejecución
 
 Requiere Python 3.11, FFmpeg y ffprobe.

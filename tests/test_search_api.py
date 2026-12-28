@@ -7,6 +7,7 @@ from app.api import compare as compare_api
 from app.api import search as search_api
 from app.api import videos as videos_api
 from app.main import app
+from app.models.search import SearchMatch
 from app.services.catalog import CatalogStore
 from app.services.partitions import PartitionStore
 
@@ -106,6 +107,7 @@ def test_search_exact_duplicate_job_and_endpoints(search_env, search_media):
         assert match["video_id"] == video_id
         assert match["match_type"] == "exact_duplicate"
         assert match["confidence"] == 1.0
+        assert match["similarity_percentage"] == 100.0
         assert match["query_interval"] == [0.0, 4.0]
         assert match["matched_interval"] == [0.0, 4.0]
         assert match["match_ratio"] == 1.0
@@ -196,6 +198,76 @@ def test_search_visual_duplicate_with_different_sha(search_env, search_media):
         )
         == 0
     )
+
+
+def test_search_top_k_orders_by_similarity_percentage(
+    search_env, search_media, monkeypatch
+):
+    _, query = search_media
+    matches = [
+        SearchMatch(
+            video_id="vid_000003",
+            match_type="partial_match",
+            confidence=0.62,
+            similarity_percentage=62.0,
+            query_interval=[1.0, 4.0],
+            matched_interval=[10.0, 13.0],
+        ),
+        SearchMatch(
+            video_id="vid_000001",
+            match_type="visual_duplicate",
+            confidence=0.94,
+            similarity_percentage=94.0,
+            query_interval=[0.0, 4.0],
+            matched_interval=[3.0, 7.0],
+        ),
+        SearchMatch(
+            video_id="vid_000002",
+            match_type="partial_match",
+            confidence=0.78,
+            similarity_percentage=78.0,
+            query_interval=[0.5, 3.5],
+            matched_interval=[20.0, 23.0],
+        ),
+    ]
+
+    async def fake_run_search_path(*args, **kwargs):
+        return matches
+
+    monkeypatch.setattr(search_api, "run_search_path", fake_run_search_path)
+    with TestClient(app) as client:
+        default_response = client.post(
+            "/search",
+            files={"file": ("query.mp4", query.read_bytes(), "video/mp4")},
+        )
+        limited_response = client.post(
+            "/search?top_k=2",
+            files={"file": ("query.mp4", query.read_bytes(), "video/mp4")},
+        )
+        invalid_response = client.post(
+            "/search?top_k=0",
+            files={"file": ("query.mp4", query.read_bytes(), "video/mp4")},
+        )
+
+    assert default_response.status_code == 200
+    default_matches = default_response.json()["matches"]
+    assert [match["video_id"] for match in default_matches] == [
+        "vid_000001",
+        "vid_000002",
+        "vid_000003",
+    ]
+    assert [match["similarity_percentage"] for match in default_matches] == [
+        94.0,
+        78.0,
+        62.0,
+    ]
+    assert default_matches[0]["query_interval"] == [0.0, 4.0]
+    assert default_matches[0]["matched_interval"] == [3.0, 7.0]
+    assert limited_response.status_code == 200
+    assert [
+        match["video_id"] for match in limited_response.json()["matches"]
+    ] == ["vid_000001", "vid_000002"]
+    assert invalid_response.status_code == 422
 
 
 def test_search_invalid_file_creates_failed_job(search_env):

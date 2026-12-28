@@ -90,6 +90,7 @@ def test_segment_metrics_and_visual_duplicate():
     )
     assert match.match_type == "visual_duplicate"
     assert match.confidence == pytest.approx(0.8602, abs=0.001)
+    assert match.similarity_percentage == pytest.approx(86.02, abs=0.1)
     assert match.query_interval == [0.0, 3.0]
     assert match.matched_interval == [0.0, 3.0]
     assert match.coverage_new == 0.75
@@ -355,6 +356,7 @@ def test_exact_duplicate_match_builder():
     assert match.video_id == "vid_000001"
     assert match.match_type == "exact_duplicate"
     assert match.confidence == 1.0
+    assert match.similarity_percentage == 100.0
     assert match.query_interval == [0.0, 20.123]
     assert match.matched_interval == [0.0, 20.123]
     assert match.match_ratio == 1.0

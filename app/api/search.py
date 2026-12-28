@@ -3,7 +3,7 @@ import uuid
 from pathlib import Path
 
 from anyio import to_thread
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
 
 from app.api.compare import _record_timing, compare_video_path
 from app.core import config
@@ -69,7 +69,10 @@ async def run_search_path(
 
 
 @router.post("/search", response_model=SearchResponse)
-async def search_video(file: UploadFile = File(...)):
+async def search_video(
+    file: UploadFile = File(...),
+    top_k: int = Query(default=5, ge=1, le=100),
+):
     query_video_id = f"query_{uuid.uuid4().hex}"
     job = create_job("search", query_video_id=query_video_id)
     job_id = job["job_id"]
@@ -88,6 +91,14 @@ async def search_video(file: UploadFile = File(...)):
             catalog=catalog_store,
             timings=timings,
         )
+        matches.sort(
+            key=lambda match: (
+                -match.similarity_percentage,
+                -(match.matched_frames or 0),
+                match.video_id,
+            )
+        )
+        matches = matches[:top_k]
         response = SearchResponse(
             job_id=job_id,
             query_video_id=query_video_id,

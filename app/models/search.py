@@ -15,6 +15,7 @@ class SearchMatch(BaseModel):
     video_id: str
     match_type: MatchType
     confidence: float
+    similarity_percentage: float
     query_interval: list[float]
     matched_interval: list[float]
     matched_frames: int | None = None

@@ -429,6 +429,86 @@ h1 {
   margin-bottom: 1.1rem;
 }
 
+.results-note {
+  margin: 0.4rem 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.comparison-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+
+.compare-panel {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.compare-panel h3,
+.match-selector-label {
+  display: block;
+  margin: 0 0 0.65rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.compare-panel video {
+  display: block;
+  width: 100%;
+  max-height: 330px;
+  border-radius: 10px;
+  background: #000;
+}
+
+.compare-panel select {
+  width: 100%;
+  min-height: 42px;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--text);
+  font: inherit;
+}
+
+.match-score-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 48px;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.top-k-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.top-k-control input {
+  width: 5rem;
+  height: 38px;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text);
+  font: inherit;
+}
+
 .confidence {
   flex: 0 0 auto;
   padding: 0.45rem 0.7rem;
@@ -526,6 +606,7 @@ h1 {
     min-height: 220px;
   }
 
+  .comparison-grid,
   .metrics {
     grid-template-columns: 1fr;
   }
