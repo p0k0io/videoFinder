@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>videoFinder</title>
+    <link rel="stylesheet" href="/static/styles.css?v=3">
+  </head>
+  <body>
+    <main class="app">
+      <nav class="function-nav" aria-label="Funciones principales">
+        <button class="nav-button active" type="button" data-panel="search-panel">
+          Buscar
+        </button>
+        <button class="nav-button" type="button" data-panel="ingest-panel">
+          Añadir vídeo
+        </button>
+        <button class="nav-button" type="button" data-panel="bulk-panel">
+          Carga masiva
+        </button>
+      </nav>
+
+      <section id="search-panel" class="function-panel hero" aria-labelledby="page-title">
+        <div class="hero-copy">
+          <p class="eyebrow">Búsqueda visual</p>
+          <h1 id="page-title">Encuentra el vídeo original</h1>
+          <p class="subtitle">Sube un clip, recorte o grabación. Nosotros buscamos coincidencias en la biblioteca.</p>
+        </div>
+
+        <form id="search-form" class="upload-card" novalidate>
+          <label id="drop-zone" class="drop-zone" for="file-input">
+            <span class="upload-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M5 14v5h14v-5"></path>
+              </svg>
+            </span>
+            <span class="drop-zone__title">Arrastra tu vídeo aquí</span>
+            <span class="drop-zone__action">o selecciona un archivo</span>
+            <span id="file-name" class="file-name">MP4, MOV, MKV, WEBM o AVI</span>
+            <input id="file-input" name="file" type="file"
+                   accept="video/*,.mp4,.mov,.mkv,.webm,.avi" hidden>
+          </label>
+          <p id="limit-hint" class="hint" hidden></p>
+          <button id="submit-button" type="submit" disabled>
+            <span>Buscar coincidencias</span>
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M4 10h12m-5-5 5 5-5 5"></path>
+            </svg>
+          </button>
+        </form>
+      </section>
+
+      <section id="ingest-panel" class="function-panel content-panel" aria-labelledby="ingest-title" hidden>
+        <div class="panel-heading">
+          <p class="eyebrow">Biblioteca</p>
+          <h1 id="ingest-title">Añadir vídeo</h1>
+          <p class="subtitle">Indexa un vídeo nuevo para que pueda aparecer en futuras búsquedas.</p>
+        </div>
+        <form id="ingest-form" class="simple-card" novalidate>
+          <label id="ingest-drop-zone" class="compact-drop-zone" for="ingest-file">
+            <span class="upload-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M5 14v5h14v-5"></path>
+              </svg>
+            </span>
+            <strong id="ingest-file-name">Selecciona un vídeo</strong>
+            <span>MP4, MOV, MKV, WEBM o AVI</span>
+            <input id="ingest-file" type="file"
+                   accept="video/*,.mp4,.mov,.mkv,.webm,.avi" hidden>
+          </label>
+          <button id="ingest-button" class="primary-button" type="submit" disabled>
+            Añadir a la biblioteca
+          </button>
+        </form>
+        <div id="ingest-status" class="inline-status" aria-live="polite" hidden></div>
+        <div id="ingest-result" class="action-result" hidden></div>
+      </section>
+
+      <section id="bulk-panel" class="function-panel content-panel" aria-labelledby="bulk-title" hidden>
+        <div class="panel-heading">
+          <p class="eyebrow">Biblioteca</p>
+          <h1 id="bulk-title">Carga masiva</h1>
+          <p class="subtitle">Sube un archivo ZIP con varios vídeos para indexarlos de una vez.</p>
+        </div>
+        <form id="bulk-form" class="simple-card" novalidate>
+          <label id="bulk-drop-zone" class="compact-drop-zone" for="bulk-file">
+            <span class="upload-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M5 14v5h14v-5"></path>
+              </svg>
+            </span>
+            <strong id="bulk-file-name">Selecciona un archivo ZIP</strong>
+            <span>Los vídeos incluidos se procesarán automáticamente</span>
+            <input id="bulk-file" type="file" accept=".zip,application/zip" hidden>
+          </label>
+          <button id="bulk-button" class="primary-button" type="submit" disabled>
+            Procesar archivos
+          </button>
+        </form>
+        <div id="bulk-status" class="inline-status" aria-live="polite" hidden></div>
+        <div id="bulk-result" class="action-result" hidden></div>
+      </section>
+
+      <section id="status" class="status" aria-live="polite" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="status-text">Analizando el clip…</span>
+      </section>
+
+      <section id="error" class="error" role="alert" hidden></section>
+
+      <section id="no-result" class="no-result" hidden>
+        <span class="no-result-icon" aria-hidden="true">?</span>
+        <div>
+          <h2>No encontramos coincidencias</h2>
+          <p>Prueba con un clip más largo o con una sección que muestre mejor la imagen.</p>
+        </div>
+      </section>
+
+      <section id="result" class="result" hidden>
+        <div class="result-heading">
+          <div>
+            <p class="eyebrow">Coincidencia encontrada</p>
+            <h2 id="result-title">Vídeo identificado</h2>
+          </div>
+          <span id="match-confidence" class="confidence">—</span>
+        </div>
+
+        <dl class="metrics">
+          <div>
+            <dt>Coincidencia</dt>
+            <dd id="match-type">—</dd>
+          </div>
+          <div>
+            <dt>Tramo del clip</dt>
+            <dd id="query-range">—</dd>
+          </div>
+          <div>
+            <dt>Tramo del original</dt>
+            <dd id="matched-range">—</dd>
+          </div>
+        </dl>
+
+        <div class="players">
+          <article class="player">
+            <h3>Clip subido</h3>
+            <video id="query-video" controls playsinline preload="metadata"></video>
+          </article>
+          <article class="player">
+            <h3>Vídeo original</h3>
+            <video id="original-video" controls playsinline preload="metadata"></video>
+          </article>
+        </div>
+      </section>
+    </main>
+    <script src="/static/app.js?v=3" defer></script>
+  </body>
+</html>

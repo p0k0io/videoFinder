@@ -1,52 +1,69 @@
 # videoFinder
 
-API FastAPI para buscar videos completos y fragmentos visualmente similares.
+Búsqueda de videos por similitud visual. Dado un clip (recortado, reescalado, girado o en espejo), encuentra de qué video indexado procede y en qué tramo. No usa un modelo entrenado: combina huellas perceptuales, alineación temporal y una puntuación heurística.
 
-## Búsqueda
+## Cómo funciona
 
-- La ingesta indexa a 2 fps (`SAMPLING_INGEST_PROFILE=high`); las consultas siguen a 1 fps (`SAMPLING_DEFAULT_PROFILE=standard`).
-- Antes de calcular las huellas se recortan bandas negras sólidas y se omiten frames con varianza de luminancia menor que `FRAME_MIN_VARIANCE`.
-- El índice guarda pHash de 64 bits y BlockMeanHash de 256 bits. Para cada frame consultado se derivan las ocho orientaciones y se buscan en lote; por video candidato se conserva la orientación con más soporte.
-- La búsqueda cuenta como máximo un voto por frame y video, aplica por defecto distancias máximas de 10 (pHash) y 50 (BlockHash), y ordena por cadena temporal más larga y menor distancia normalizada.
-- Un resultado segmentado requiere evidencia de ambos hashes. `SCORE_INCLUDE_PROBABLE=true` permite exponer evidencia más débil como `probable_match`; por defecto, los candidatos que no superan los filtros no se devuelven.
+1. **Muestreo:** FFmpeg extrae frames (2 fps al indexar, 1 fps al consultar).
+2. **Preprocesado:** recorta bandas negras sólidas y descarta frames casi uniformes.
+3. **Huellas:** pHash (64 bits) y BlockMeanHash (256 bits).
+4. **Orientación:** la consulta se prueba en 8 variantes (4 giros, con y sin espejo).
+5. **Búsqueda:** índices binarios FAISS con distancia de Hamming (máximo 10 en pHash y 50 en BlockHash).
+6. **Verificación temporal:** exige cadenas de coincidencias coherentes en el tiempo.
+7. **Decisión:** `/search` requiere acuerdo de ambos hashes y confianza mínima de 0,40. Si no, no devuelve resultado.
 
-## Ejecución local
+## Ejecución
 
-Se necesita FFmpeg y FFprobe disponibles en `PATH`.
+Requiere Python 3.11, FFmpeg y ffprobe.
 
-```powershell
-python -m venv venv
-.\venv\Scripts\python.exe -m pip install -r requirements.txt
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-.\venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```bash
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+python -m pytest -q
 ```
 
-También se puede ejecutar con Docker:
+También incluye un `Dockerfile`.
 
-```powershell
-docker compose up --build
-```
+## Evaluación
 
-La configuración está en `.env.example`. Para que los videos ya indexados se beneficien del muestreo a 2 fps y del recorte de bandas, hay que regenerar sus huellas y particiones; no se reindexan automáticamente. El benchmark de abajo construyó índices temporales nuevos y no modificó `data/`.
+Medido en el commit `37b1e5f`, con 80 videos indexados. Los originales se repartieron con semilla fija en un grupo de ajuste y otro de prueba. La configuración se fijó con el primero y el segundo se ejecutó una sola vez.
 
-## Benchmark de búsqueda
+| Categoría | Qué prueba | Aciertos Top-1 |
+|---|---|---|
+| cutted | Un recorte | 37/40 |
+| overlapped | Ventanas solapadas | 46/48 |
+| singles | Una transformación | 39/40 |
+| transformed | Transformaciones combinadas | 39/40 |
+| hard_mix | Recorte y transformaciones | 11/13 |
+| composed | Varios originales | 1/1 |
+| **Total** | | **173/182 (95,1 %)** |
 
-Evaluación de `/search` sobre el corpus local: 100 originales y 470 consultas positivas. Top-1 es correcto cuando el primer video devuelto pertenece al conjunto `expected_matches`. La prueba negativa usa 30 consultas y un índice de 80 originales, excluyendo la unión de las 20 fuentes reservadas.
+- Videos equivocados en primera posición: 0.
+- Consultas sin resultado: 9.
+- Respuestas para videos no indexados: 0 de 59.
 
-| Ejecución | Respuestas válidas | Top-1 | Sin resultado | Mediana | p95 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Base: servicio activo, índice 1 fps, `heuristic_v1` | 467/470 | 53,53 % | No medido | 1.203,7 ms | 3.581,2 ms |
-| Actual: índice nuevo a 2 fps, `heuristic_v2` | 470/470 | 88,72 % | 53/470 | 998,4 ms | 3.023,9 ms |
+### Latencia
 
-| Categoría positiva | Top-1 | Sin resultado |
-| --- | ---: | ---: |
-| `cutted` | 92,0 % | 8/100 |
-| `overlapped` | 88,0 % | 12/100 |
-| `singles` | 97,0 % | 3/100 |
-| `transformed` | 94,0 % | 6/100 |
-| `hard_mix` | 77,5 % | 9/40 |
-| `composed` | 50,0 % | 15/30 |
+Consultas secuenciales: mediana de 1,15 s y p95 de 3,09 s. La mayor parte se va en FFmpeg (mediana 438 ms) y en el cálculo de huellas (278 ms). FAISS tarda 9 ms.
 
-Negativos: **0/30 falsos positivos** (30/30 sin resultado).
+## Qué se aprendió
 
-La latencia actual se midió con `TestClient` en proceso; la línea base se midió contra el servicio HTTP activo, así que la comparación de latencia es orientativa. La línea base es `/search`; no se compara aquí el benchmark histórico de `/compare`.
+- Derivar giros y espejos solo en la consulta mejoró mucho la búsqueda de videos transformados.
+- Leer y validar los índices en cada búsqueda era un cuello de botella; una caché en memoria redujo la media de 3,3 s a 1,2 s (benchmark anterior, con los mismos aciertos).
+- `total_matches` contaba pares de evidencias en lugar de frames distintos. Se corrigió y se añadió un test.
+
+## Limitaciones
+
+- El benchmark es sintético y pequeño. `composed` tiene un solo caso de prueba.
+- Los videos se habían usado durante el desarrollo antes de separar los grupos, así que la cifra puede ser optimista.
+- 0 de 59 no significa que no vaya a haber falsos positivos.
+- No se ha probado con consultas simultáneas ni con catálogos grandes.
+- La confianza es una heurística, no una probabilidad.
+- `/clear-all` no tiene autenticación: no expongas el servicio.
+
+## Próximos pasos
+
+- Evaluar con videos nuevos y reales.
+- Estudiar coincidencias de un solo hash con un umbral más exigente.
+- Reducir el tiempo de extracción y huellas.
+- Proteger las operaciones destructivas.

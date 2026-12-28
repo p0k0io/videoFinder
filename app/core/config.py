@@ -51,8 +51,13 @@ def data_dirs() -> tuple[Path, ...]:
 DATA_DIRS = data_dirs()
 
 
+DEFAULT_MAX_FILE_SIZE_BYTES = 512 * 1024 * 1024
+
+
 def _read_max_file_size() -> int:
-    raw_value = os.getenv("MAX_FILE_SIZE_BYTES", "0").strip()
+    raw_value = os.getenv(
+        "MAX_FILE_SIZE_BYTES", str(DEFAULT_MAX_FILE_SIZE_BYTES)
+    ).strip()
     try:
         value = int(raw_value)
     except ValueError:
